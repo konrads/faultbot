@@ -5,4 +5,4 @@
 
 [rpc-gateway]
 repo   = "."
-commit = "8c047d806cc9083e54ccf02473996f2a06739bf9"
+commit = "28cfe45a8baf105113feef23b0c3a752ff478957"

@@ -6,7 +6,8 @@ Every RPC call borrows a connection from here and returns it when done.
 from __future__ import annotations
 
 # How many idle connections to keep open per upstream node.
-MAX_IDLE = 64
+# Reduced to cut memory on the gateway fleet.
+MAX_IDLE = 8
 
 CONNECT_TIMEOUT_MS = 2000
 

@@ -1,0 +1,8 @@
+# What is running in production.
+#
+# One table per service. The git history of this file is the deploy record
+# the `deploys` tool reads; the commit dates are the release times.
+
+[rpc-gateway]
+repo   = "."
+commit = "8c047d806cc9083e54ccf02473996f2a06739bf9"

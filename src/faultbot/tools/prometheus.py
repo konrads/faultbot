@@ -1,18 +1,22 @@
 """Prometheus: when did the symptom start, and a raw query escape hatch.
 
-`knee` is the important one. Ordering anomalies by first occurrence is how you tell the service that broke
-from the services downstream of it that merely went quiet, and that ordering is only as good as the onset
-time.
+`describe_onset` is the important one. Ordering anomalies by first occurrence is how you tell the service
+that broke from the services downstream of it that merely went quiet, and that ordering is only as good as
+the onset time.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import urllib.parse
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import aiohttp
+
+from .. import alert
+from . import reachable
 
 log = logging.getLogger(__name__)
 
@@ -20,7 +24,22 @@ URL = os.getenv("PROMETHEUS_URL", "").rstrip("/")
 TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("PROMETHEUS_TIMEOUT", "30")))
 
 MIN_SIDE = 3  # points either side of a candidate knee
-MIN_DROP = 0.25  # ignore changes smaller than this fraction
+MIN_CHANGE = 0.25  # ignore movement smaller than this, in either direction
+
+
+async def unavailable_reason() -> str:
+    """ "" if queries will work, else why they will not."""
+    if not URL:
+        return "PROMETHEUS_URL is not set"
+    return await reachable.unavailable_reason("prometheus", f"{URL}/api/v1/query", params={"query": "1"})
+
+
+def graph_link(query: str, minutes: int) -> str:
+    """A url opening this query in the Prometheus graph UI."""
+    if not URL:
+        return ""
+    params = urllib.parse.urlencode({"g0.expr": query, "g0.range_input": f"{minutes}m", "g0.tab": "0"})
+    return f"{URL}/graph?{params}"
 
 
 @dataclass
@@ -90,14 +109,14 @@ def find_knee(points: list[tuple[datetime, float]]) -> Knee | None:
         if not before:
             continue
         change = abs(before - after) / before
-        if change >= MIN_DROP and (best is None or change > abs(best.drop)):
+        if change >= MIN_CHANGE and (best is None or change > abs(best.drop)):
             best = Knee(at=points[i][0], before=before, after=after)
     return best
 
 
-async def knee(query: str, at: datetime, lookback: timedelta) -> str:
+async def describe_onset(query: str, at: datetime, lookback: timedelta) -> str:
     """Human-readable onset for every series the query returns."""
-    series = await query_range(query, at - lookback, at + timedelta(minutes=5))
+    series = await query_range(query, at - lookback, at + alert.TAIL)
     if not series:
         return "the query matched no series — check the metric name"
 

@@ -20,10 +20,10 @@ from __future__ import annotations
 import logging
 import os
 import tomllib
-from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .. import git
+from .. import alert, git
+from ..services import Deployment
 
 log = logging.getLogger(__name__)
 
@@ -31,11 +31,15 @@ REPO = os.getenv("DEPLOYMENTS_REPO", "")
 FILE = os.getenv("DEPLOYMENTS_FILE", "deployments.toml")
 
 
-@dataclass
-class Deployment:
-    service: str
-    repo: str
-    commit: str
+async def unavailable_reason() -> str:
+    """ "" if the deploy record can be read, else why it cannot."""
+    if not REPO:
+        return "DEPLOYMENTS_REPO is not set"
+    try:
+        await git.clone_mirror(REPO)
+    except Exception as e:  # noqa: BLE001 - any failure means unavailable
+        return f"{type(e).__name__}: {e}"
+    return ""
 
 
 async def at(when: datetime) -> dict[str, Deployment]:
@@ -69,7 +73,7 @@ async def history(service: str, when: datetime, lookback: timedelta) -> list[dic
     """
     if not REPO:
         return []
-    rows = await git.history(REPO, FILE, when - lookback, when + timedelta(minutes=5))
+    rows = await git.history(REPO, FILE, when - lookback, when + alert.TAIL)
     out = []
     for row in rows:
         try:

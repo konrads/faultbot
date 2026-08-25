@@ -15,11 +15,16 @@ import logging
 import math
 import os
 import re
+import urllib.parse
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import aiohttp
+
+from .. import alert
+from ..services import Service
+from . import reachable
 
 log = logging.getLogger(__name__)
 
@@ -27,9 +32,21 @@ HOST = os.getenv("SPLUNK_HOST", "")
 PORT = int(os.getenv("SPLUNK_PORT", "8089"))
 TOKEN = os.getenv("SPLUNK_TOKEN", "")
 VERIFY_SSL = os.getenv("SPLUNK_VERIFY_SSL", "1") != "0"
+
+# The search UI, which is a different host and port from the API. Without it
+# results are still returned, just not linked.
+WEB = os.getenv("SPLUNK_WEB_URL", "").rstrip("/")
 TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("SPLUNK_TIMEOUT", "60")))
 
 MAX_ROWS = 120  # what a raw search returns to the agent
+
+# Which signatures are worth the agent's attention. Below ANOMALOUS a
+# signature is behaving as it always does; the caps stop one noisy service
+# filling the answer. Here rather than in the tool because what counts as
+# anomalous is a property of the score, not of how it is displayed.
+ANOMALOUS = 0.2
+MAX_SHOWN = 25
+MAX_WITHOUT_ANOMALIES = 10
 BASELINE_DAYS = (1, 7)  # same clock window, this many days back
 
 # Collapse the variable parts of a line so near-identical lines cluster.
@@ -53,6 +70,32 @@ _SUBS = [
 ]
 
 
+async def unavailable_reason() -> str:
+    """ "" if searches will work, else why they will not."""
+    if not HOST or not TOKEN:
+        return "SPLUNK_HOST / SPLUNK_TOKEN are not set"
+    return await reachable.unavailable_reason(
+        "splunk",
+        f"https://{HOST}:{PORT}/services/server/info",
+        ssl=VERIFY_SSL,
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+
+
+def search_link(spl: str, earliest: datetime, latest: datetime) -> str:
+    """A url opening this search in the Splunk UI, or "" if it is unconfigured."""
+    if not WEB:
+        return ""
+    query = urllib.parse.urlencode(
+        {
+            "q": spl if spl.strip().startswith("|") else f"search {spl}",
+            "earliest": earliest.isoformat(),
+            "latest": latest.isoformat(),
+        }
+    )
+    return f"{WEB}/en-US/app/search/search?{query}"
+
+
 def normalise(line: str) -> str:
     s = line.strip()
     for pat, rep in _SUBS:
@@ -62,7 +105,6 @@ def normalise(line: str) -> str:
 
 @dataclass
 class Signature:
-    sig: str
     example: str
     count: int
     baseline: float  # mean count across the baseline windows
@@ -71,7 +113,12 @@ class Signature:
 
     @property
     def score(self) -> float:
-        """0..1. Novel signatures win; multiples of a baseline win less."""
+        """0..1. Novel signatures win; multiples of a baseline win less.
+
+        Zero means two different things, and both are honest: a signature
+        firing at its usual rate, or one whose baseline could not be read.
+        Neither is worth reading before something that is genuinely new.
+        """
         if not self.baselined:
             # No baseline loaded, so novelty is unknown. Scoring it as novel
             # would turn a failed query into the strongest evidence there is.
@@ -89,6 +136,16 @@ class Signature:
         seen = f" first@{self.first_seen:%H:%M:%SZ}" if self.first_seen else ""
         base = "UNKNOWN" if not self.baselined else "never" if self.baseline <= 0.5 else f"{self.baseline:.0f}"
         return f"[{self.score:.2f}] x{self.count} (baseline {base}){seen}\n    {self.example[:220]}"
+
+
+def worth_reading(signatures: list[Signature]) -> list[Signature]:
+    """The signatures to put in front of the agent, most anomalous first.
+
+    When nothing stands out, show the loudest few rather than nothing: an
+    empty list would read as "no logs", which is a different finding.
+    """
+    anomalous = [s for s in signatures if s.score > ANOMALOUS]
+    return anomalous[:MAX_SHOWN] or signatures[:MAX_WITHOUT_ANOMALIES]
 
 
 async def search(spl: str, earliest: datetime, latest: datetime) -> list[dict]:
@@ -134,13 +191,13 @@ def _messages(rows: list[dict], field: str = "message") -> list[tuple[datetime |
     return out
 
 
-async def signatures(service, at: datetime, lookback: timedelta) -> list[Signature]:
+async def signatures(service: Service, at: datetime, lookback: timedelta) -> list[Signature]:
     """Cluster the window's log lines and score each against its baselines.
 
     `service` is a services.Service — it owns the query shape, so nothing site-specific lives in this module.
     """
     spl = service.spl()
-    window = (at - lookback, at + timedelta(minutes=5))
+    window = (at - lookback, at + alert.TAIL)
 
     windows = [window] + [(window[0] - timedelta(days=d), window[1] - timedelta(days=d)) for d in BASELINE_DAYS]
     results = await asyncio.gather(*[search(spl, a, b) for a, b in windows], return_exceptions=True)
@@ -169,7 +226,6 @@ async def signatures(service, at: datetime, lookback: timedelta) -> list[Signatu
 
     out = [
         Signature(
-            sig=s,
             example=example[s],
             count=n,
             baseline=(sum(b.get(s, 0) for b in baselines) / len(baselines) if baselines else 0.0),

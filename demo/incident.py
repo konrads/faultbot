@@ -34,8 +34,15 @@ METRICS = {
     "blocks_ingested_rate": {"job": "block-ingestor", "values": (1240.0, 180.0)},
     "gateway_requests_rate": {"job": "rpc-gateway", "values": (4200.0, 620.0)},
     "gateway_latency_p99": {"job": "rpc-gateway", "values": (40.0, 1200.0)},
-    "gateway_pool_in_use": {"job": "rpc-gateway", "values": (12.0, 64.0)},
-    "gateway_pool_size": {"job": "rpc-gateway", "values": (64.0, 64.0)},
+    # pool_size is MAX_IDLE, so the deploy moves it. in_use then pins to it:
+    # every retained connection is borrowed and the next acquire() raises.
+    # Saturation goes 12/64 to 8/8 — from a fifth full to completely full.
+    "gateway_pool_in_use": {"job": "rpc-gateway", "values": (12.0, 8.0)},
+    "gateway_pool_size": {"job": "rpc-gateway", "values": (64.0, 8.0)},
+    # Exported ready-divided. The mock cannot evaluate PromQL arithmetic, and
+    # a saturation query that silently returns its two operands instead of
+    # their ratio is worse than no saturation metric at all.
+    "gateway_pool_utilisation": {"job": "rpc-gateway", "values": (0.19, 1.0)},
 }
 
 # Seen in every window, so they score 0 and stay out of the way.
@@ -55,7 +62,7 @@ ROUTINE = {
 # The gateway shows the cause; the ingestor shows the symptom.
 NOVEL = {
     "k8s:rpc-gateway": [
-        ("ERROR", "connection pool exhausted, 0 idle of 64 (waited {ms}ms)"),
+        ("ERROR", "connection pool exhausted, 0 idle of 8 (waited {ms}ms)"),
         ("ERROR", "upstream timeout after {ms}ms for slot {n}"),
     ],
     "k8s:block-ingestor": [

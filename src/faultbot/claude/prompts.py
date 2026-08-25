@@ -1,6 +1,7 @@
 """Everything we tell Claude, assembled from markdown under `knowledge/`.
 
-`prompts/method.md` always applies. `prompts/contract.md` applies to an investigation, whose answer is parsed
+`prompts/alert.md` states the parsed alert. `prompts/method.md` always
+applies. `prompts/contract.md` applies to an investigation, whose answer is parsed
 and checked by `report.py` — the two describe the same shape, so editing one means editing the other.
 `prompts/prose.md` applies to a follow-up, which answers a person rather than producing a record. The runbooks
 sit alongside in `knowledge/*.md`.
@@ -39,8 +40,28 @@ def system(investigating: bool) -> str:
     return "\n".join([_text("method.md"), _text("contract.md" if investigating else "prose.md"), _runbooks()])
 
 
-def investigation(alert: Alert) -> str:
-    return "Diagnose this alert.\n\n" + alert.render()
+def investigation(alert: Alert, unavailable: dict[str, str] | None = None) -> str:
+    start, end = alert.window
+    prompt = "Diagnose this alert.\n\n" + _text("alert.md").format(
+        raw=alert.raw,
+        service=alert.service or "not named — work it out",
+        at=alert.at.isoformat(),
+        start=start.isoformat(),
+        end=end.isoformat(),
+        minutes=alert.minutes,
+    )
+    if unavailable:
+        # Say it once, up front. Otherwise the agent discovers each outage by
+        # calling into it, and may read a silence as an absence of trouble.
+        lines = "\n".join(f"  {tools}: {why}" for tools, why in unavailable.items())
+        prompt += (
+            "\n\nUNAVAILABLE THIS RUN — these tools will fail if you call them:\n"
+            f"{lines}\n"
+            "Investigate with what remains, and say plainly in your summary "
+            "what you could not check and what that leaves unresolved. An "
+            "unavailable source is UNKNOWN, never OK."
+        )
+    return prompt
 
 
 def followup(question: str, transcript: list[dict]) -> str:

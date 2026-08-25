@@ -9,6 +9,27 @@ before it, no code fence:
                "code_refs": ["path:line"],
                "next_checks": [str]}]}
 
+LENGTH — this is read on a phone, at night, by someone who has just been
+paged. Every field is truncated if you exceed it, mid-sentence:
+
+  summary       2 sentences. What broke, and what to do about it.
+  hypothesis    one line, under 100 characters. No semicolons.
+  reasoning     under 600 characters — write to that, do not be truncated at
+                it. Mechanism, then the timing or evidence that pins it. Say
+                each thing once: anything already in the hypothesis, the
+                summary or `sources` does not need repeating here.
+  sources       short labels — `logs: rpc-gateway`, `deploys`. Not quotations,
+                not pasted tool output. Where a tool returned an "open in …"
+                url, put it here as `<url|logs: rpc-gateway>`; it becomes a
+                link the on-call can follow.
+  code_refs     `path:line`, nothing else. Plain: identifiers and commit ids
+                are set in monospace and linked for you.
+  next_checks   at most 2, one line each, each an action someone can take.
+
+At most 4 findings, and fewer is better — one strong hypothesis with its
+alternatives beats five weak ones. Anything you leave out can be asked for in
+the thread; nothing is lost by being brief.
+
 CONFIDENCE (strict — your numbers are checked and lowered where the work does
 not support them, so claiming more gains you nothing):
   0.85-0.95  code you read at the deployed revision explains the observed
@@ -21,5 +42,4 @@ not support them, so claiming more gains you nothing):
 
 Every `code_refs` entry is resolved against the working directory; one that
 does not exist is discarded along with the confidence it was supporting. Cite
-paths you have actually read. At most 4 findings — one strong hypothesis with
-alternatives beats five weak ones.
+paths you have actually read.

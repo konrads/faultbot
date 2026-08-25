@@ -11,9 +11,10 @@
 
 [block-ingestor]
 repo              = "git@github.com:acme/block-ingestor.git"
+web               = "https://github.com/acme/block-ingestor"   # for code links
 splunk_index      = "ingest"
 splunk_sourcetype = "k8s:block-ingestor"
-depends_on        = ["solana-parser", "node-proxy", "kafka"]
+depends_on        = ["solana-parser", "rpc-gateway", "kafka"]
 hot_patterns      = ["backfill", "reorg", "slot"]
 
 [block-ingestor.metrics]
@@ -32,18 +33,18 @@ hot_patterns      = ["deserialize", "unknown instruction", "discriminator"]
 throughput = "rate(txs_parsed_total[1m])"
 errors     = "rate(parse_failures_total[1m])"
 
-[node-proxy]
-repo              = "git@github.com:acme/node-proxy.git"
+[rpc-gateway]
+repo              = "git@github.com:acme/rpc-gateway.git"
 splunk_index      = "infra"
-splunk_sourcetype = "k8s:node-proxy"
+splunk_sourcetype = "k8s:rpc-gateway"
 depends_on        = ["solana-node"]
 hot_patterns      = ["429", "pool exhausted", "circuit", "upstream"]
 
-[node-proxy.metrics]
-throughput = "rate(proxy_requests_total[1m])"
-errors     = 'rate(proxy_requests_total{status=~"5.."}[1m])'
-latency    = 'histogram_quantile(0.99, rate(proxy_latency_bucket[5m]))'
-saturation = "proxy_pool_in_use / proxy_pool_size"
+[rpc-gateway.metrics]
+throughput = "rate(gateway_requests_total[1m])"
+errors     = 'rate(gateway_requests_total{status=~"5.."}[1m])'
+latency    = 'histogram_quantile(0.99, rate(gateway_latency_bucket[5m]))'
+saturation = "gateway_pool_in_use / gateway_pool_size"
 
 [solana-node]
 repo              = "git@github.com:acme/solana-node-ops.git"

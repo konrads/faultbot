@@ -113,8 +113,13 @@ There is exactly one hard requirement: **it must tag the bot.** Everything
 else is a hint that makes the investigation better aimed.
 
 ```
-<@faultbot> [FIRING] rpc-gateway — p99 latency 40ms → 1200ms since 14:04Z
+<@faultbot> [FIRING] block-ingestor has stopped ingesting blocks — 2026-08-24T14:04:00+00:00
 ```
+
+Post that verbatim. The demo scenario is pinned to a fixed date, so a bare
+time like `14:04Z` would be read as today and the mocks would return nothing.
+Alert on `block-ingestor`, not the gateway — finding that the cause lies in
+its dependency is the point.
 
 | Part             | Required | What it does                             |
 |------------------|----------|------------------------------------------|
@@ -154,23 +159,18 @@ thread undisturbed.
 
 ---
 
-## 5. Optional: deployments
+## 5. Deployments
 
-To see deploy correlation and `git diff` against the last good release, point
-the bot at a git repo holding one TOML file:
-
-```toml
-# deployments.toml
-[rpc-gateway]
-repo   = "https://github.com/psf/requests.git"
-commit = "abc123..."
-```
+The deploy record is this repository itself:
 
 ```bash
-export DEPLOYMENTS_REPO=/path/to/deployments-repo
+export DEPLOYMENTS_REPO=.
 ```
 
-Commit a change to that file with a date inside the alert window and the
-`deploys` tool will report it. Worktrees then pin to the commit that was
-deployed **at the alert time**, not whatever is deployed now — so a rollback
-after the fact does not send the agent to read the wrong code.
+`deployments.toml` at the root names which commit of `demo/rpc-gateway/` was
+running. Its git history holds the 14:00 release and the 15:30 rollback, so
+the bot stages the source at the commit that was live when the alert fired —
+not the rolled-back one you would see at HEAD.
+
+Without this the demo still runs; you lose deploy correlation and the agent
+reads the branch tip, which `SOURCES.md` says out loud.

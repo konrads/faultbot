@@ -1,5 +1,7 @@
 # faultbot
 
+[![build](../../workflows/build/badge.svg)](../../actions/workflows/build.yml)
+
 Slack bot that investigates fault alerts. The agent reads the real source of
 the services involved, checked out at a given revision, and queries logs and
 metrics through read-only tools.
@@ -9,12 +11,22 @@ mock backends, and the alert message format. This file is the reference.
 
 ## Setup
 
-    python3 -m venv .venv
+    python3 -m venv .venv        # 3.12 or newer
     source .venv/bin/activate
     pip install -e .
 
 `-e` installs in editable mode, so source edits take effect immediately; only
 dependency changes need a reinstall.
+
+Before committing — the same four steps CI runs:
+
+    pip install -e ".[dev]"
+    ruff format --check src tests demo && ruff check src tests demo && mypy && pytest
+
+Tests cover the parts that judge rather than fetch — timestamp parsing, log
+novelty scoring, onset detection, the confidence caps, message rendering and
+the tool guard. The guard is security policy expressed as regex, so its
+allowed and refused cases are pinned there.
 
 ## Run
 
@@ -34,6 +46,7 @@ dependency changes need a reinstall.
 | `MIRRORS`              | no       | Bare clones, one per repo. Default `/tmp/faultbot/mirrors`        |
 | `WORKTREES`            | no       | One checkout per investigation. Default `/tmp/faultbot/worktrees` |
 | `SESSION_TTL`          | no       | Seconds to keep an idle worktree. Default `3600`                  |
+| `MAX_CONCURRENT`       | no       | Investigations running at once; the rest queue. Default `10`      |
 | `DEPLOYMENTS_REPO`     | no       | GitOps repo recording what is deployed                            |
 | `DEPLOYMENTS_FILE`     | no       | Path within it. Default `deployments.toml`                        |
 | `SPLUNK_HOST`          | no       | Log search host. No host, no `logs` tool                          |
@@ -41,6 +54,7 @@ dependency changes need a reinstall.
 | `SPLUNK_PORT`          | no       | Default `8089`                                                    |
 | `SPLUNK_VERIFY_SSL`    | no       | `0` to accept a self-signed cert                                  |
 | `SPLUNK_TIMEOUT`       | no       | Seconds per search. Default `60`                                  |
+| `SPLUNK_WEB_URL`       | no       | Search UI base, for links. Different host from the API            |
 | `PROMETHEUS_URL`       | no       | Metrics base url. No url, no `metrics` tool                       |
 | `PROMETHEUS_TIMEOUT`   | no       | Seconds per query. Default `30`                                   |
 
@@ -96,8 +110,10 @@ Also required, but not through the environment:
       services.py             what each service is and where to observe it
       git.py                  bare mirrors + a worktree per investigation
       slack/                  the Slack side
-        app.py                socket, event routing, message lifecycle
-        render.py             every string the bot says
+        app.py                socket, event routing, the two flows
+        sessions.py           the source tree a thread works in, and its expiry
+        progress.py           the in-flight message
+        render.py             everything the bot says, and how it looks
       claude/                 the agent side
         agent.py              the SDK query loop
         prompts.py            assembles the prompts from knowledge/
@@ -109,10 +125,12 @@ Also required, but not through the environment:
         splunk.py             log signatures scored against their baselines
         prometheus.py         range queries and onset (knee) detection
 
+    tests/                    the parts that judge rather than fetch
     knowledge/                everything the agent is told, as markdown
       runbook.md              known failure modes
       postmortem.md           the house write-up format
       prompts/
+        alert.md              the parsed alert, as the agent is given it
         method.md             how to investigate; always applies
         contract.md           the JSON shape and confidence rubric
         prose.md              how to answer a follow-up
@@ -154,7 +172,7 @@ them by novelty. That arithmetic decides what the agent looks at first, and it
 should not be the model's job to get right. `splunk_search` and `promql` exist
 for when it wants to go past that, and there it writes the queries itself.
 
-**Service definitions.** `logs(service="node-proxy")` resolves to an index,
+**Service definitions.** `logs(service="rpc-gateway")` resolves to an index,
 sourcetype, log levels and hot patterns. Without that the agent would need the
 whole of `services.toml` in its context to ask a single question.
 
@@ -163,6 +181,27 @@ because `git.py` staged it, and `git log` is a read-only local operation. So
 the agent runs its own `git diff` through `Bash`, and the guard allows only
 read-only subcommands. Nothing crosses the network, and there is no credential
 to protect.
+
+## What the agent cannot do
+
+Three layers, because `allowed_tools` is a pre-approval list rather than a
+sandbox — it means "do not prompt me", not "you may only do these".
+
+* **No writes.** Write/Edit are refused outright, `git` is limited to
+  read-only subcommands, and bash must match a read-only allowlist with no
+  redirects, no network commands and no command substitution. Each command in
+  a chain is judged separately, so a permitted first word does not license
+  the rest of the line.
+* **Nothing outside the source tree.** `Read`, `Grep` and bash paths are
+  confined to the worktree staged for that investigation, so `.env`, an ssh
+  key or another investigation's tree are all out of reach. The confinement
+  is built per run rather than shared, because two investigations have
+  different trees.
+* **No credentials.** The CLI subprocess gets a scrubbed environment —
+  `PATH`, `HOME` and Anthropic auth. `SPLUNK_TOKEN` and the Slack tokens stay
+  in the bot process, which uses them on the agent's behalf.
+
+Run it in a container with the worktrees mounted read-only for a fourth.
 
 ## Deployments
 

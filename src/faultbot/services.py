@@ -9,9 +9,10 @@ Loaded from `services.toml` in the working directory. Format:
 
     [block-ingestor]
     repo = "git@github.com:acme/block-ingestor.git"
+    web = "https://github.com/acme/block-ingestor"
     splunk_index = "ingest"
     splunk_sourcetype = "k8s:block-ingestor"
-    depends_on = ["solana-parser", "node-proxy", "kafka"]
+    depends_on = ["solana-parser", "rpc-gateway", "kafka"]
     hot_patterns = ["backfill", "reorg"]
     [block-ingestor.metrics]
     throughput = "rate(blocks_ingested_total[1m])"
@@ -21,11 +22,49 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
 log = logging.getLogger(__name__)
+
+CONFIG = Path("services.toml")
+
+# How far down the dependency graph to stage source and sweep. Two levels
+# covers "the thing it calls, and the thing that calls".
+DEPTH = int(os.getenv("DEPENDENCY_DEPTH", "2"))
+
+
+@dataclass
+class Deployment:
+    """What is running for one service, as recorded by the deployments repo.
+
+    Lives here rather than in the tool that reads it: `services`, `git`, the
+    report parser and the Slack layer all need to name this type, and only
+    this module is below all of them.
+    """
+
+    service: str
+    repo: str
+    commit: str
+
+
+def repo_name(url: str) -> str:
+    """The repo's short name, used as its directory inside a checkout.
+
+    This is what the agent sees at the head of every path it cites, so it
+    stays readable. A local path like `.` has no usable last component, so
+    fall back to what it resolves to.
+
+    Owned here because two unrelated modules depend on the same answer: `git`
+    when it stages a tree, and the report parser when it reads a cited path
+    back to the repo it came from.
+    """
+    # An ssh url separates host from path with `:`, not `/`, so a repo with
+    # no owner segment — `git@host:api.git` — keeps the host without it.
+    name = re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
+    return name if name not in ("", ".", "..") else Path(url).resolve().name
 
 
 @dataclass
@@ -34,6 +73,10 @@ class Service:
     # Fallback only. The deployments repo is authoritative for both the url
     # and the revision; this is for services it does not cover.
     repo: str = ""
+    # Browsable url for the repo, if it has one, so a cited file:line can be
+    # linked rather than just named. GitHub/GitLab style paths are assumed.
+    web: str = ""
+
     splunk_index: str = ""
     splunk_sourcetype: str = ""
     depends_on: list[str] = field(default_factory=list)
@@ -81,13 +124,27 @@ def load(path: str | Path) -> dict[str, Service]:
     return out
 
 
-CONFIG = Path("services.toml")
-
-# How far down the dependency graph to stage source and sweep. Two levels
-# covers "the thing it calls, and the thing that calls".
-DEPTH = int(os.getenv("DEPENDENCY_DEPTH", "2"))
-
 SERVICES: dict[str, Service] = load(CONFIG)
+
+
+def source_link(service: str, commit: str, path: str, line: str) -> str:
+    """A url for one file:line at one commit, or "" if the repo has no web ui.
+
+    The path arrives relative to the staged tree, whose first component is the
+    checkout directory, so that component is dropped.
+    """
+    svc = SERVICES.get(service)
+    if not svc or not svc.web:
+        return ""
+    inside = path.split("/", 1)[1] if "/" in path else path
+    at = commit or "HEAD"
+    return f"{svc.web.rstrip('/')}/blob/{at}/{inside}#L{line}"
+
+
+def commit_link(service: str, commit: str) -> str:
+    """A url for one commit, or "" if the repo has no web ui."""
+    svc = SERVICES.get(service)
+    return f"{svc.web.rstrip('/')}/commit/{commit}" if svc and svc.web else ""
 
 
 def fanout(root: str, depth: int = DEPTH) -> list[str]:
@@ -96,16 +153,16 @@ def fanout(root: str, depth: int = DEPTH) -> list[str]:
     Breadth-first, so the closest dependencies come first — which is also the order they are most likely to be
     the cause.
     """
-    seen: list[str] = []
+    order: list[str] = []
     frontier = [(root, 0)]
     while frontier:
-        name, d = frontier.pop(0)
-        if name in seen or name not in SERVICES:
+        name, distance = frontier.pop(0)
+        if name in order or name not in SERVICES:
             continue
-        seen.append(name)
-        if d < depth:
-            frontier += [(dep, d + 1) for dep in SERVICES[name].depends_on]
-    return seen
+        order.append(name)
+        if distance < depth:
+            frontier += [(dep, distance + 1) for dep in SERVICES[name].depends_on]
+    return order
 
 
 def mentioned(text: str) -> str | None:
@@ -119,7 +176,7 @@ def mentioned(text: str) -> str | None:
     return None
 
 
-def repos(root: str | None, deployed: dict | None = None, depth: int = DEPTH) -> dict[str, str]:
+def repos(root: str | None, deployed: dict[str, Deployment] | None = None, depth: int = DEPTH) -> dict[str, str]:
     """{git url: commit} for the services worth having on disk.
 
     An unrecognised alert stages everything — better a slow investigation than one that cannot read the code.

@@ -3,6 +3,7 @@
 
 [rpc-gateway]
 repo              = "."   # this repository; see SCENARIO.md
+web               = "https://github.com/konrad/faultbot"   # for code links
 splunk_index      = "infra"
 splunk_sourcetype = "k8s:rpc-gateway"
 depends_on        = ["solana-node"]
@@ -11,7 +12,7 @@ hot_patterns      = ["pool exhausted", "upstream timeout", "429"]
 [rpc-gateway.metrics]
 throughput = 'gateway_requests_rate{job="rpc-gateway"}'
 latency    = 'gateway_latency_p99{job="rpc-gateway"}'
-saturation = "gateway_pool_in_use / gateway_pool_size"
+saturation = 'gateway_pool_utilisation{job="rpc-gateway"}'
 
 [block-ingestor]
 splunk_index      = "infra"

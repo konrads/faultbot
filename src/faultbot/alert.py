@@ -20,7 +20,11 @@ from . import services
 # How far back a tool query reaches by default. Wide enough to contain the
 # onset of a fault that alerted late, narrow enough that the baselines compare
 # comparable periods.
-WINDOW = timedelta(minutes=float(os.getenv("LOOKBACK_WINDOW_MINS", "120")))
+LOOKBACK = timedelta(minutes=float(os.getenv("LOOKBACK_WINDOW_MINS", "120")))
+
+# A fault is reported slightly after it starts, and the tail of it is as
+# telling as the onset, so every window reaches a little past the alert.
+TAIL = timedelta(minutes=5)
 
 # Ordered: the most explicit format wins.
 _STAMPS = [
@@ -39,23 +43,17 @@ class Alert:
     raw: str
     service: str | None  # None when no known service is named
     at: datetime  # when the fault happened, UTC
-    lookback: timedelta = WINDOW
+    lookback: timedelta = LOOKBACK
 
     @property
     def window(self) -> tuple[datetime, datetime]:
-        return self.at - self.lookback, self.at + timedelta(minutes=5)
+        """The span to investigate: back by `lookback`, and a little past the alert."""
+        return self.at - self.lookback, self.at + TAIL
 
-    def render(self) -> str:
-        a, b = self.window
-        minutes = int(self.lookback.total_seconds() // 60)
-        return (
-            f"ALERT: {self.raw}\n\n"
-            f"service: {self.service or 'not named — work it out'}\n"
-            f"at: {self.at.isoformat()}\n"
-            f"window: {a.isoformat()} .. {b.isoformat()}\n"
-            f"Use `at` and minutes={minutes} for tool calls unless you "
-            f"have reason to widen them."
-        )
+    @property
+    def minutes(self) -> int:
+        """The lookback as the tools take it."""
+        return int(self.lookback.total_seconds() // 60)
 
 
 def _timestamp(text: str, posted: datetime) -> datetime:
@@ -65,13 +63,17 @@ def _timestamp(text: str, posted: datetime) -> datetime:
     posted at 00:05 is about yesterday.
     """
     for pattern in _STAMPS:
-        m = pattern.search(text)
-        if not m:
+        found = pattern.search(text)
+        if not found:
             continue
-        raw = m.group(1)
+        raw = found.group(1)
         try:
             if "-" in raw:  # carries a date
-                return datetime.fromisoformat(raw.replace(" ", "T")).astimezone(UTC)
+                stamp = datetime.fromisoformat(raw.replace(" ", "T"))
+                # The zone suffix is optional in the pattern above, and a
+                # naive stamp would otherwise be read as the host's local
+                # time — shifting the window, and every baseline with it.
+                return (stamp.replace(tzinfo=UTC) if stamp.tzinfo is None else stamp).astimezone(UTC)
             hh, mm, *ss = (int(p) for p in raw.split(":"))
             at = posted.replace(hour=hh, minute=mm, second=ss[0] if ss else 0, microsecond=0)
             return at - timedelta(days=1) if at > posted else at

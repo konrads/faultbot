@@ -2,6 +2,6 @@
 
 from __future__ import annotations
 
-from .agent import ask
+from .agent import Answer, follow_up, investigate
 
-__all__ = ["ask"]
+__all__ = ["Answer", "follow_up", "investigate"]

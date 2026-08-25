@@ -45,6 +45,10 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
 
+        if url.path.startswith("/api/v1/query") and not url.path.startswith("/api/v1/query_range"):
+            # The reachability check faultbot makes before investigating.
+            return self._send({"status": "success", "data": {"resultType": "vector", "result": []}})
+
         if not url.path.startswith("/api/v1/query_range"):
             return self._send({"status": "error", "error": f"unsupported path {url.path}"})
 

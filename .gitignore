@@ -3,8 +3,13 @@
 
 .venv/
 __pycache__/
+.mypy_cache/
+.ruff_cache/
 *.py[cod]
 *.egg-info/
 .DS_Store
 # local config; demo/services.toml is committed
 /services.toml
+
+# local secrets
+.env

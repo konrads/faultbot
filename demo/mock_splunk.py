@@ -80,6 +80,10 @@ def when(value: str) -> datetime:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        """Answer the reachability check faultbot makes before investigating."""
+        self._send(b'{"generator": {"build": "mock"}}')
+
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", 0))
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(length).decode()).items()}
@@ -88,8 +92,9 @@ class Handler(BaseHTTPRequestHandler):
         match = re.search(r"sourcetype=(\S+)", spl)
         found = rows(match.group(1) if match else "", when(form["earliest_time"]), when(form["latest_time"]))
 
-        body = "".join(json.dumps({"result": r}) + "\n" for r in found)
-        raw = body.encode()
+        self._send("".join(json.dumps({"result": r}) + "\n" for r in found).encode())
+
+    def _send(self, raw: bytes) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))

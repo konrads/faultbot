@@ -1,0 +1,64 @@
+# Copy to services.toml and point SERVICES at it.
+#
+# One table per service. Every field is optional: a service with no repo
+# contributes topology only, one with no splunk_index cannot be logged.
+#
+#   log_levels     which levels to cluster. Default ["ERROR", "WARN"].
+#   hot_patterns   lines worth reading whatever their level
+#   message_field  where the log text lives, if not `message`
+#   [x.metrics]    name -> PromQL. Give every service a `throughput`; the
+#                  agent reaches for that one first to date the onset.
+
+[block-ingestor]
+repo              = "git@github.com:acme/block-ingestor.git"
+splunk_index      = "ingest"
+splunk_sourcetype = "k8s:block-ingestor"
+depends_on        = ["solana-parser", "node-proxy", "kafka"]
+hot_patterns      = ["backfill", "reorg", "slot"]
+
+[block-ingestor.metrics]
+throughput = "rate(blocks_ingested_total[1m])"
+errors     = 'rate(ingest_errors_total{job="block-ingestor"}[1m])'
+lag        = 'kafka_consumergroup_lag{group="block-ingestor-solana"}'
+
+[solana-parser]
+repo              = "git@github.com:acme/solana-parser.git"
+splunk_index      = "ingest"
+splunk_sourcetype = "k8s:solana-parser"
+depends_on        = ["kafka"]
+hot_patterns      = ["deserialize", "unknown instruction", "discriminator"]
+
+[solana-parser.metrics]
+throughput = "rate(txs_parsed_total[1m])"
+errors     = "rate(parse_failures_total[1m])"
+
+[node-proxy]
+repo              = "git@github.com:acme/node-proxy.git"
+splunk_index      = "infra"
+splunk_sourcetype = "k8s:node-proxy"
+depends_on        = ["solana-node"]
+hot_patterns      = ["429", "pool exhausted", "circuit", "upstream"]
+
+[node-proxy.metrics]
+throughput = "rate(proxy_requests_total[1m])"
+errors     = 'rate(proxy_requests_total{status=~"5.."}[1m])'
+latency    = 'histogram_quantile(0.99, rate(proxy_latency_bucket[5m]))'
+saturation = "proxy_pool_in_use / proxy_pool_size"
+
+[solana-node]
+repo              = "git@github.com:acme/solana-node-ops.git"
+splunk_index      = "infra"
+splunk_sourcetype = "solana:validator"
+hot_patterns      = ["behind", "snapshot", "catching up"]
+
+[solana-node.metrics]
+throughput = "rate(solana_slot_height[1m])"
+
+[kafka]
+splunk_index      = "infra"
+splunk_sourcetype = "kafka:broker"
+log_levels        = ["ERROR"]
+hot_patterns      = ["under-replicated", "ISR", "rebalance"]
+
+[kafka.metrics]
+throughput = "rate(kafka_server_messages_in_total[1m])"

@@ -1,0 +1,28 @@
+# Demo topology, matching what the mocks and seed scripts serve.
+# Copy to the repository root as services.toml.
+
+[rpc-gateway]
+repo              = "."   # this repository; see SCENARIO.md
+splunk_index      = "infra"
+splunk_sourcetype = "k8s:rpc-gateway"
+depends_on        = ["solana-node"]
+hot_patterns      = ["pool exhausted", "upstream timeout", "429"]
+
+[rpc-gateway.metrics]
+throughput = 'gateway_requests_rate{job="rpc-gateway"}'
+latency    = 'gateway_latency_p99{job="rpc-gateway"}'
+saturation = "gateway_pool_in_use / gateway_pool_size"
+
+[block-ingestor]
+splunk_index      = "infra"
+splunk_sourcetype = "k8s:block-ingestor"
+depends_on        = ["rpc-gateway"]
+
+[block-ingestor.metrics]
+throughput = 'blocks_ingested_rate{job="block-ingestor"}'
+
+# In the dependency walk but with nothing behind it, so the agent meets a
+# service it cannot observe and has to say so.
+[solana-node]
+splunk_index      = "infra"
+splunk_sourcetype = "solana:validator"

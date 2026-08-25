@@ -1,0 +1,108 @@
+"""Prometheus: when did the symptom start, and a raw query escape hatch.
+
+`knee` is the important one. Ordering anomalies by first occurrence is how you tell the service that broke
+from the services downstream of it that merely went quiet, and that ordering is only as good as the onset
+time.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+import aiohttp
+
+log = logging.getLogger(__name__)
+
+URL = os.getenv("PROMETHEUS_URL", "").rstrip("/")
+TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("PROMETHEUS_TIMEOUT", "30")))
+
+MIN_SIDE = 3  # points either side of a candidate knee
+MIN_DROP = 0.25  # ignore changes smaller than this fraction
+
+
+@dataclass
+class Series:
+    labels: dict[str, str]
+    points: list[tuple[datetime, float]]
+
+    @property
+    def name(self) -> str:
+        return self.labels.get("__name__") or ",".join(f"{k}={v}" for k, v in sorted(self.labels.items()) if k != "job")
+
+
+@dataclass
+class Knee:
+    at: datetime
+    before: float
+    after: float
+
+    @property
+    def drop(self) -> float:
+        """Fractional change. Positive is a fall, negative is a rise."""
+        return (self.before - self.after) / self.before if self.before else 0.0
+
+    def render(self) -> str:
+        verb = "fell" if self.drop > 0 else "rose"
+        return f"{verb} {abs(self.drop):.0%} at {self.at:%Y-%m-%d %H:%M:%S}Z ({self.before:.4g} -> {self.after:.4g})"
+
+
+async def query_range(query: str, start: datetime, end: datetime, step: str = "1m") -> list[Series]:
+    """Run a PromQL range query. Raises on transport or query failure."""
+    if not URL:
+        raise RuntimeError("PROMETHEUS_URL is not set")
+    params = {"query": query, "step": step, "start": str(start.timestamp()), "end": str(end.timestamp())}
+    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
+        async with session.get(f"{URL}/api/v1/query_range", params=params) as res:
+            body = await res.json()
+    if body.get("status") != "success":
+        raise RuntimeError(f"prometheus: {body.get('error', 'unknown error')}")
+
+    return [
+        Series(
+            labels=r.get("metric", {}),
+            points=[(datetime.fromtimestamp(float(t), UTC), float(v)) for t, v in r.get("values", [])],
+        )
+        for r in body["data"]["result"]
+    ]
+
+
+def find_knee(points: list[tuple[datetime, float]]) -> Knee | None:
+    """The sharpest sustained level change in a series, if there is one.
+
+    Compares the mean before each candidate split against the mean after, and keeps the largest relative
+    change. Means, not adjacent points, so a single scrape blip does not read as an onset.
+    """
+    if len(points) < 2 * MIN_SIDE:
+        return None
+
+    values = [v for _, v in points]
+    prefix = [0.0]
+    for v in values:
+        prefix.append(prefix[-1] + v)
+
+    best: Knee | None = None
+    for i in range(MIN_SIDE, len(values) - MIN_SIDE + 1):
+        before = prefix[i] / i
+        after = (prefix[-1] - prefix[i]) / (len(values) - i)
+        if not before:
+            continue
+        change = abs(before - after) / before
+        if change >= MIN_DROP and (best is None or change > abs(best.drop)):
+            best = Knee(at=points[i][0], before=before, after=after)
+    return best
+
+
+async def knee(query: str, at: datetime, lookback: timedelta) -> str:
+    """Human-readable onset for every series the query returns."""
+    series = await query_range(query, at - lookback, at + timedelta(minutes=5))
+    if not series:
+        return "the query matched no series — check the metric name"
+
+    lines = []
+    for s in series:
+        k = find_knee(s.points)
+        lines.append(f"{s.name}: {k.render() if k else 'no clear change'}")
+    return "\n".join(lines)

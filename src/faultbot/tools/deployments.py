@@ -1,0 +1,92 @@
+"""What was deployed, read out of a deployments repo.
+
+A GitOps repo is already an append-only, timestamped record of every release,
+so no deploy API is needed: a commit touching a service IS that service's
+deploy, and the file at that commit says which revision went out.
+
+The file is TOML, one table per service, and holds only what a deploy is:
+
+    [block-ingestor]
+    repo   = "git@github.com:acme/block-ingestor.git"
+    commit = "4f2a1c9d3e..."
+
+Everything is read AS OF the alert time rather than now. Reading HEAD would
+show the state after any rollback, so the agent would investigate code that
+was not running when the fault happened.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import tomllib
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from .. import git
+
+log = logging.getLogger(__name__)
+
+REPO = os.getenv("DEPLOYMENTS_REPO", "")
+FILE = os.getenv("DEPLOYMENTS_FILE", "deployments.toml")
+
+
+@dataclass
+class Deployment:
+    service: str
+    repo: str
+    commit: str
+
+
+async def at(when: datetime) -> dict[str, Deployment]:
+    """Everything deployed as of `when`.
+
+    Empty if there is no repo configured or nothing can be read — callers fall back to the branch tip.
+    """
+    if not REPO:
+        return {}
+    try:
+        rev = await git.rev_at(REPO, when)
+        if not rev:
+            log.warning("deployments repo has no commit before %s", when)
+            return {}
+        body = tomllib.loads(await git.show(REPO, rev, FILE))
+    except Exception:
+        log.warning("could not read %s from the deployments repo", FILE, exc_info=True)
+        return {}
+
+    out = {}
+    for name, entry in body.items():
+        if isinstance(entry, dict) and entry.get("repo"):
+            out[name] = Deployment(name, entry["repo"], entry.get("commit", ""))
+    return out
+
+
+async def history(service: str, when: datetime, lookback: timedelta) -> list[dict]:
+    """Deploy commits in the window, newest first, with the commit each set.
+
+    The `commit` of the release before the window is what you diff against — it is the code that was working.
+    """
+    if not REPO:
+        return []
+    rows = await git.history(REPO, FILE, when - lookback, when + timedelta(minutes=5))
+    out = []
+    for row in rows:
+        try:
+            body = tomllib.loads(await git.show(REPO, row["sha"], FILE))
+        except Exception:  # noqa: BLE001
+            continue
+        entry = body.get(service)
+        if isinstance(entry, dict):
+            out.append(
+                {"at": row["at"], "author": row["author"], "subject": row["subject"], "commit": entry.get("commit", "")}
+            )
+
+    # Only commits that actually changed THIS service are deploys of it; the
+    # rest are other services sharing the file.
+    changed, seen = [], None
+    for row in reversed(out):  # oldest first, so we can spot changes
+        if row["commit"] != seen:
+            changed.append(row)
+            seen = row["commit"]
+    return list(reversed(changed))

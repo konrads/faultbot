@@ -1,0 +1,27 @@
+# Create the app from this at https://api.slack.com/apps > Create New App
+# > From an app manifest. Then: Basic Information > App-Level Tokens >
+# Generate (scope connections:write) for SLACK_APP_TOKEN, and OAuth & Permissions
+# > Install to Workspace for SLACK_BOT_TOKEN.
+display_information:
+  name: faultbot
+  description: Investigates production fault alerts
+features:
+  bot_user:
+    display_name: faultbot
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - channels:history      # read the thread for follow-up context
+      - groups:history        # same, for private channels
+      - chat:write            # post and edit its own messages
+      - users:read            # resolve its own identity at startup
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.channels
+      - message.groups
+  interactivity:
+    is_enabled: false
+  socket_mode_enabled: true   # no public URL needed
+  org_deploy_enabled: false

@@ -1,0 +1,10 @@
+*.bk
+*.zip
+
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
+# local config; demo/services.toml is committed
+/services.toml

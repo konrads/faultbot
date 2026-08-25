@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""A Prometheus stand-in serving the demo incident. No Docker, no backfill.
+"""A Prometheus stand-in serving the demo scenario. No Docker, no backfill.
 
-Answers /api/v1/query_range for the metrics in incident.py, so different
+Answers /api/v1/query_range for the metrics in scenario.py, so different
 queries return genuinely different series — a mock that returns the same shape
 whatever you ask is worse than none, because the agent will notice and (quite
 rightly) refuse to conclude anything.
@@ -20,23 +20,23 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import incident
+import scenarios
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 9090
 
 
 def series_for(query: str, start: float, end: float, step: float) -> list[dict]:
     """Every metric the query names, sampled across the range."""
-    named = [m for m in incident.METRICS if re.search(rf"\b{m}\b", query)]
+    named = [m for m in scenarios.METRICS if re.search(rf"\b{m}\b", query)]
     out = []
     for metric in named:
         points = []
         at = start
         while at <= end:
             when = datetime.fromtimestamp(at, UTC)
-            points.append([at, str(incident.value_at(metric, when))])
+            points.append([at, str(scenarios.value_at(metric, when))])
             at += step
-        out.append({"metric": {"__name__": metric, "job": incident.METRICS[metric]["job"]}, "values": points})
+        out.append({"metric": {"__name__": metric, "job": scenarios.METRICS[metric]}, "values": points})
     return out
 
 
@@ -75,6 +75,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print(f"mock prometheus on :{PORT}")
-    print(f"alert at {incident.ALERT.isoformat()}")
-    print(f"metrics: {', '.join(incident.METRICS)}")
+    for one in scenarios.ALL:
+        print(f"{one.__name__.rpartition('.')[2]}: alert at {one.ALERT.isoformat()}")
+    print(f"metrics: {', '.join(scenarios.METRICS)}")
     HTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

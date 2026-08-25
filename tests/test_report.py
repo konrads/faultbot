@@ -6,7 +6,7 @@ import tempfile
 
 import pytest
 
-from faultbot.claude.report import CERTAIN, NO_MECHANISM, SPECULATION, parse
+from faultbot.claude.report import CERTAIN, NO_CAUSE, SPECULATION, parse
 from faultbot.services import SERVICES, Deployment, Service
 
 
@@ -22,6 +22,8 @@ def catalog():
 TREE = pathlib.Path(tempfile.mkdtemp()).resolve()
 (TREE / "svc").mkdir()
 (TREE / "svc" / "pool.py").write_text("x")
+(TREE / "FAULTBOT-SOURCES.md").write_text("x")
+(TREE / "svc" / "SOURCES.md").write_text("x")
 
 
 def reply(**finding):
@@ -33,9 +35,9 @@ def test_no_sources_is_speculation():
     assert report.findings[0].confidence == SPECULATION
 
 
-def test_evidence_without_code_cannot_establish_a_mechanism():
+def test_evidence_without_code_cannot_establish_a_cause():
     report = parse(reply(confidence=0.99, sources=["logs"]), TREE)
-    assert report.findings[0].confidence == NO_MECHANISM
+    assert report.findings[0].confidence == NO_CAUSE
 
 
 def test_code_read_allows_the_top_band_but_never_certainty():
@@ -43,10 +45,21 @@ def test_code_read_allows_the_top_band_but_never_certainty():
     assert report.findings[0].confidence == CERTAIN
 
 
+def test_citing_our_manifest_does_not_pass_for_reading_code():
+    report = parse(reply(confidence=0.99, sources=["logs"], code_refs=["FAULTBOT-SOURCES.md:1"]), TREE)
+    assert report.findings[0].code_refs == []
+    assert report.findings[0].confidence == NO_CAUSE
+
+
+def test_a_staged_repo_may_have_its_own_sources_file():
+    report = parse(reply(confidence=0.9, sources=["logs"], code_refs=["svc/SOURCES.md:1"]), TREE)
+    assert report.findings[0].code_refs == ["svc/SOURCES.md:1"]
+
+
 def test_a_reference_to_a_missing_file_is_discarded():
     report = parse(reply(confidence=0.95, sources=["logs"], code_refs=["svc/ghost.py:1"]), TREE)
     assert report.findings[0].code_refs == []
-    assert report.findings[0].confidence == NO_MECHANISM
+    assert report.findings[0].confidence == NO_CAUSE
 
 
 def test_a_reference_outside_the_tree_is_discarded():

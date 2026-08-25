@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A Splunk stand-in serving the demo incident over the export endpoint.
+"""A Splunk stand-in serving the demo incidents over the export endpoint.
 
 Honouring the time window is the whole point: the `logs` tool asks for the
 incident window AND the same clock window 1 and 7 days back, and scores a
@@ -27,10 +27,11 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import incident
+import scenarios
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8089
 PER_MINUTE = 6
+SLOTS_PER_SECOND = 2.5  # solana, near enough for a fixture
 
 
 def certificate() -> str:
@@ -46,25 +47,31 @@ def certificate() -> str:
 
 
 def rows(sourcetype: str, earliest: datetime, latest: datetime) -> list[dict]:
-    """Log lines for a window. Only the incident window carries the novel
+    """Log lines for a window. Only an incident window carries the novel
     errors; every other window is routine traffic, and so is the baseline."""
-    routine = incident.ROUTINE.get(sourcetype, [])
-    novel = incident.NOVEL.get(sourcetype, [])
-    if not routine:
+    if sourcetype not in scenarios.SOURCETYPES:
         return []
 
     out = []
     at = earliest.replace(second=0, microsecond=0)
     while at <= latest:
-        pool = routine + (novel * 3 if incident.is_broken(sourcetype, at) else [])
+        routine, novel = scenarios.templates(sourcetype, at)
+        pool = routine + novel * 3
         for _ in range(PER_MINUTE):
             level, template = random.choice(pool)
+            # Slots follow seconds at the chain's slot rate, so a line quoting
+            # both does not contradict itself.
+            lag = random.randint(20, 60)
             out.append(
                 {
                     "_time": at.isoformat(),
                     "level": level,
                     "message": template.format(
-                        n=random.randint(300000, 400000), n2=random.randint(1, 64), ms=random.randint(5, 90)
+                        n=random.randint(300000, 400000),
+                        n2=random.randint(1, 64),
+                        ms=random.randint(5, 90),
+                        lag=lag,
+                        slots=int(lag * SLOTS_PER_SECOND),
                     ),
                     "host": "demo",
                 }
@@ -112,6 +119,7 @@ if __name__ == "__main__":
     server.socket = context.wrap_socket(server.socket, server_side=True)
     print(f"mock splunk on :{PORT} (TLS, self-signed)")
     print("run the bot with SPLUNK_VERIFY_SSL=0")
-    print(f"alert at {incident.ALERT.isoformat()}")
-    print(f"sourcetypes: {', '.join(incident.ROUTINE)}")
+    for one in scenarios.ALL:
+        print(f"{one.__name__.rpartition('.')[2]}: alert at {one.ALERT.isoformat()}")
+    print(f"sourcetypes: {', '.join(scenarios.SOURCETYPES)}")
     server.serve_forever()

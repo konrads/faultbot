@@ -1,4 +1,18 @@
-# The demo incident
+# The demo incidents
+
+Two scenarios, both served at once, so either alert can be raised at any time.
+They are days apart on purpose: each `logs` call compares its window against
+the same clock window 1 and 7 days back, so one incident must never land in
+the other's baselines.
+
+| | pool_exhaustion | node_lag |
+|---|---|---|
+| Alert | block-ingestor, 2026-08-24 14:04Z | rpc-gateway, 2026-08-27 09:20Z |
+| Cause | our code, at a known commit | a service we cannot observe |
+| Deploy in the window | yes, and it is the answer | none |
+| Right confidence | 0.85-0.95 | 0.60-0.84 |
+
+## 1. pool_exhaustion
 
 **Fault.** An rpc-gateway deploy at 14:00 cut its connection pool from 64 to
 8. The pool runs out under normal load and `acquire()` raises immediately
@@ -22,6 +36,31 @@ but the fault is not in its code.
 **Trap.** The deploy was rolled back at 15:30, so current code shows
 `MAX_IDLE = 64` and nothing looks wrong. Only the commit running at 14:04
 explains the failure.
+
+## 2. node_lag
+
+**Fault.** One `solana-node` instance falls behind. rpc-gateway federates
+several of them, so calls routed to that one time out while the rest answer
+normally.
+
+**Where it resides.** In `solana-node` — which has no repo staged and no
+metrics, only logs. There is nothing to read that would explain *why* it fell
+behind.
+
+**How it can be traced.**
+
+1. `logs` — solana-node reports itself behind at 09:14; rpc-gateway starts
+   timing out on one endpoint at 09:18. The order names the suspect.
+2. `metrics` — gateway latency rises and throughput sags, but pool saturation
+   stays at 0.19. That rules out the other scenario's failure mode.
+3. `deploys` — nothing released. A deploy is not the answer here.
+
+**Trap.** rpc-gateway is loudest and is the service that alerted, but it is
+the victim. The correct answer names solana-node, says the cause is UNKNOWN
+because there is no source to read, and puts "query each node endpoint
+separately" in `next_checks`. The node's own logs state the lag, so this is
+not guesswork — but nothing explains why, which is what caps it below the top
+band in `report.py`.
 
 ## Running it
 
@@ -105,16 +144,22 @@ faultbot
 It is up when it logs `connected as U… (B…)`. `invalid_auth` means the bot
 token is wrong; hanging with no such line means the app token is.
 
-Post this in a channel the bot is in, verbatim:
+Post either of these in a channel the bot is in, verbatim:
 
 ```
 @faultbot [FIRING] block-ingestor has stopped ingesting blocks — 2026-08-24T14:04:00+00:00
 ```
 
-The timestamp is not optional here: the scenario is pinned to a fixed date, so
-a bare `14:04Z` would be read as today and the mocks would return nothing.
-Alert on `block-ingestor` rather than the gateway — finding the cause in its
-dependency is the point.
+```
+@faultbot [FIRING] rpc-gateway upstream timeouts elevated — 2026-08-27T09:20:00+00:00
+```
+
+The timestamps are not optional: the scenarios are pinned to fixed dates, so a
+bare `14:04Z` would be read as today and the mocks would return nothing.
+
+Each alerts on the service that noticed, not the one at fault — finding the
+cause somewhere else is the point of both. Raise them in either order, or
+both, in separate threads.
 
 ## What runs
 
@@ -178,9 +223,11 @@ The history reads:
     08:00  rpc-gateway: connection pool
 
 **A fixed incident time.** Commit timestamps cannot be relative, so
-`incident.py` pins the incident to a date matching the fixture commits and the
-alert message carries it. The demo is reproducible rather than dependent on
-when it is run.
+`scenarios/pool_exhaustion.py` pins its incident to a date matching the
+fixture commits, and the alert message carries it. The demo is reproducible
+rather than dependent on when it is run. `node_lag` sits three days later, so
+its deploy lookback reaches back past the rollback into quiet history and its
+worktree is staged at the good commit.
 
 **Two onset times.** rpc-gateway breaks two minutes before block-ingestor, in
 both metrics and logs. Without that gap there is no ordering, and no way to
@@ -190,6 +237,10 @@ tell cause from the service downstream of it.
 rpc-gateway`, so the alerting service shows a symptom while the dependency
 shows the cause.
 
-**The expected answer.** `incident.EXPECTED` records the service and file to
-cite, the mechanism, the deploy to blame, the justified confidence band, and
-what it should *not* blame — so a run can be judged rather than read.
+**No fixtures for node_lag.** solana-node is in `services.toml` with no repo
+and no metrics, put there so the agent meets a service it cannot observe. That
+is the whole of the second scenario's setup — one module, no commits.
+
+**The expected answer.** Each scenario's `EXPECTED` records the service and
+file to cite, the cause, the deploy to blame, the justified confidence band,
+and what it should *not* blame — so a run can be judged rather than read.

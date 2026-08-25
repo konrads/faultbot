@@ -169,7 +169,7 @@ def repos(root: str | None, deployed: dict[str, Deployment] | None = None, depth
     """{git url: commit} for the services worth having on disk.
 
     An unrecognised alert stages everything: better slow than unable to read the code. A service the
-    deployments repo does not cover falls back to its configured url at the branch tip, which SOURCES.md
+    deployments repo does not cover falls back to its configured url at the branch tip, which FAULTBOT-SOURCES.md
     flags as not deployed.
     """
     deployed = deployed or {}

@@ -77,7 +77,7 @@ named PromQL metrics, and what the service depends on. The alerting service's
 dependency walk decides which repos get staged, so a call can be followed
 across a service boundary. Each repo is mirrored locally, and a worktree per
 investigation pins it to the commit `DEPLOYMENTS_REPO` says was deployed — or
-to the branch tip, which `SOURCES.md` then says out loud.
+to the branch tip, which `FAULTBOT-SOURCES.md` then says out loud.
 
 `knowledge/*.md` holds the runbooks — see [Knowledge](#knowledge).
 
@@ -130,7 +130,7 @@ Also required, but not through the environment:
         method.md             how to investigate; always applies
         contract.md           the JSON shape and confidence rubric
         prose.md              how to answer a follow-up
-    demo/                     the scenario, mock backends, Slack manifest
+    demo/                     two scenarios, mock backends, Slack manifest
 
 Each package's `__init__.py` only re-exports; the code lives in named
 modules.
@@ -209,7 +209,7 @@ TOML file, one table per service, holding only what a deploy is:
 
 It is read **as of the alert time**, not now — the tip would show the state
 after any rollback, code that was not running when the fault happened.
-Worktrees are pinned to the commit it names, and `SOURCES.md` says whether
+Worktrees are pinned to the commit it names, and `FAULTBOT-SOURCES.md` says whether
 each service is at its deployed revision or fell back to the branch tip.
 
 Its history is also the deploy history: the `deploys` tool reads commits that

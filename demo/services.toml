@@ -26,4 +26,4 @@ throughput = 'blocks_ingested_rate{job="block-ingestor"}'
 # service it cannot observe and has to say so.
 [solana-node]
 splunk_index      = "infra"
-splunk_sourcetype = "solana:validator"
+splunk_sourcetype = "k8s:solana-node"

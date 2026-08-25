@@ -17,7 +17,7 @@ the specific changed line you think is responsible.
 fits: it is right most of the time and cheap to reverse.
 
 **Do not:** stop at "there was a deploy". A deploy you cannot tie to a
-mechanism is a lead, not a cause.
+changed line is a lead, not a cause.
 
 ## Connection pool or client exhaustion
 

@@ -65,6 +65,15 @@ async def at(when: datetime) -> dict[str, Deployment]:
     return out
 
 
+async def tracked(service: str, when: datetime) -> bool:
+    """Whether the record covers `service` at all.
+
+    Without this, a service the record has never heard of is indistinguishable from one that simply did not
+    ship — and the second is evidence while the first is a gap.
+    """
+    return service in await at(when)
+
+
 async def history(service: str, when: datetime, lookback: timedelta) -> list[dict]:
     """Deploy commits in the window, newest first, with the commit each set.
 

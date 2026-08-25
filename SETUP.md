@@ -57,9 +57,10 @@ python3 demo/mock_prometheus.py &      # :9090
 python3 demo/mock_splunk.py &          # :8089, TLS with a throwaway cert
 ```
 
-Both print the alert time on startup. They serve one scenario, described in
-[demo/README.md](demo/README.md): an rpc-gateway deploy shrinks its connection
-pool, and block-ingestor alerts downstream of it.
+Both print each scenario's alert time on startup. They serve two, described in
+[demo/README.md](demo/README.md): an rpc-gateway deploy that shrinks its
+connection pool, and a solana-node instance that falls behind. Both are served
+at once, so either alert can be raised at any time.
 
 The baselines are what make the demo worth anything. The `logs` tool asks for
 the alert window **and** the same clock window 1 and 7 days back, scoring each
@@ -72,10 +73,10 @@ Check it:
 cp demo/services.toml services.toml
 SPLUNK_HOST=localhost SPLUNK_TOKEN=demo SPLUNK_VERIFY_SSL=0 python3 -c "
 import asyncio, sys; sys.path.insert(0, 'demo')
-import incident
+from scenarios import pool_exhaustion
 from faultbot.tools.server import logs
 print(asyncio.run(logs.handler({'service': 'rpc-gateway',
-      'at': incident.ALERT.isoformat(), 'minutes': 120}))['content'][0]['text'])"
+      'at': pool_exhaustion.ALERT.isoformat(), 'minutes': 120}))['content'][0]['text'])"
 ```
 
 ## 3. Run the bot
@@ -114,10 +115,16 @@ aims the investigation better.
 <@faultbot> [FIRING] block-ingestor has stopped ingesting blocks — 2026-08-24T14:04:00+00:00
 ```
 
-Post that verbatim. The scenario is pinned to a fixed date, so a bare time
-like `14:04Z` would be read as today and the mocks would return nothing. Alert
-on `block-ingestor`, not the gateway — finding the cause in its dependency is
-the point.
+```
+<@faultbot> [FIRING] rpc-gateway upstream timeouts elevated — 2026-08-27T09:20:00+00:00
+```
+
+Post either verbatim. The scenarios are pinned to fixed dates, so a bare time
+like `14:04Z` would be read as today and the mocks would return nothing.
+
+Each alerts on the service that noticed rather than the one at fault: the
+first should land on rpc-gateway's deploy, the second on solana-node with the
+cause UNKNOWN, and a confidence capped below the top band to match.
 
 | Part             | Required | What it does                             |
 |------------------|----------|------------------------------------------|
@@ -167,7 +174,8 @@ export DEPLOYMENTS_REPO=.
 `deployments.toml` at the root names which commit of `demo/rpc-gateway/` was
 running. Its history holds the 14:00 release and the 15:30 rollback, so the
 bot stages the source at the commit that was live when the alert fired — not
-the rolled-back one at HEAD.
+the rolled-back one at HEAD. The `node_lag` alert, three days later, stages
+the good commit and finds no release in its window.
 
 Without this the demo still runs; you lose deploy correlation and the agent
-reads the branch tip, which `SOURCES.md` says out loud.
+reads the branch tip, which `FAULTBOT-SOURCES.md` says out loud.

@@ -7,7 +7,7 @@ window on previous days, so a wrong time silently compares the wrong periods.
 Widen it only when the evidence says the onset is outside it.
 
 Your working directory holds the source of the alerting service and everything
-it depends on. Read SOURCES.md first to see what is there, and `topology` to
+it depends on. Read FAULTBOT-SOURCES.md first to see what is there, and `topology` to
 see how those services relate — the one that misbehaved FIRST is the root
 candidate; the ones downstream of it are usually victims of backpressure.
 

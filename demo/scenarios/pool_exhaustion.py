@@ -1,8 +1,8 @@
-"""One definition of the demo incident, shared by both mocks.
+"""An rpc-gateway deploy shrinks its connection pool.
 
-An rpc-gateway deploy shrinks its connection pool, so the pool runs out and
-requests through it start failing. block-ingestor alerts because it stopped
-ingesting, but the fault is in its dependency. See README.md.
+The pool runs out and requests through it start failing. block-ingestor alerts
+because it stopped ingesting, but the fault is in its dependency. See
+../README.md.
 
 The times are fixed rather than relative to now, because the deploy record is
 git history with real commit dates and the two have to agree.
@@ -23,11 +23,8 @@ BROKE_AT = {
     "block-ingestor": datetime(2026, 8, 24, 14, 4, tzinfo=UTC),
 }
 DEPLOYED_AT = datetime(2026, 8, 24, 14, 0, tzinfo=UTC)
-ROLLED_BACK_AT = datetime(2026, 8, 24, 15, 30, tzinfo=UTC)
 
-HEALTHY_FOR = timedelta(hours=3)  # history written before the incident
-BROKEN_FOR = timedelta(minutes=45)  # how long the fault lasts
-STEP = timedelta(minutes=1)
+BROKEN_FOR = timedelta(minutes=45)
 
 # metric -> job, healthy value, broken value
 METRICS = {
@@ -75,24 +72,8 @@ NOVEL = {
 EXPECTED = {
     "service": "rpc-gateway",
     "file": "pool.py",
-    "mechanism": "MAX_IDLE reduced from 64 to 8; acquire() raises when the pool is empty rather than waiting",
+    "cause": "MAX_IDLE reduced from 64 to 8; acquire() raises when the pool is empty rather than waiting",
     "deploy": DEPLOYED_AT,
     "confidence": (0.85, 0.95),
     "not": "block-ingestor, which is downstream and has no deploy of its own",
 }
-
-
-def broke_at(job: str) -> datetime:
-    """When a job's metrics turn. Anything unlisted breaks with the alert."""
-    return BROKE_AT.get(job, ALERT)
-
-
-def value_at(metric: str, when: datetime) -> float:
-    healthy, broken = METRICS[metric]["values"]
-    return broken if when >= broke_at(METRICS[metric]["job"]) else healthy
-
-
-def is_broken(sourcetype: str, when: datetime) -> bool:
-    """Whether a sourcetype's novel lines are firing at `when`."""
-    started = broke_at(sourcetype.removeprefix("k8s:"))
-    return started <= when <= started + BROKEN_FOR

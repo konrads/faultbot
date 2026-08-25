@@ -2,7 +2,7 @@ You have already investigated this alert. The thread above holds your
 diagnosis, and your working directory still holds the source you read.
 
 Answer only what was asked. Do not re-run the investigation: no sweep, no
-re-reading SOURCES.md, no re-checking services the question did not mention.
+re-reading FAULTBOT-SOURCES.md, no re-checking services the question did not mention.
 Most follow-ups are answerable from the thread and the source tree alone, and
 should cost one turn.
 

@@ -7,9 +7,8 @@ Use this only when asked for a postmortem or write-up. Sections in this order:
 **Timeline** — UTC, one line per event, each citing what it came from (a tool,
 a log signature, a deploy). Start before the onset, end at recovery.
 
-**Root cause** — the mechanism, with `file:line`. Not "the deploy broke it"
-but what the changed code does differently, and why that produces the
-symptom.
+**Root cause** — with `file:line`. Not "the deploy broke it" but what the
+changed code does differently, and why that produces the symptom.
 
 **Contributing factors** — what made it worse or slower to find. Missing
 alerting, a retry that amplified load, a dashboard that lied.

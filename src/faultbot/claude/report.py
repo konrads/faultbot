@@ -3,7 +3,7 @@
 `knowledge/prompts/contract.md` asks for this shape; this enforces it. Change one and the other follows.
 
 The model's confidence is not trusted. Every number is capped by what it actually did: a hypothesis resting
-on nothing is speculation whatever it claims, and one that never read code has no mechanism. Code references
+on nothing is speculation whatever it claims, and one that never read code has established no cause. Code refs
 are checked against the worktree, so a confident citation of a file that does not exist cannot survive.
 
 A reply that is not valid JSON degrades to prose — a worse-formatted answer beats none at 3am.
@@ -17,6 +17,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..git import MANIFEST
 from ..services import Deployment, commit_link, repo_name, source_link
 
 log = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ MAX_NEXT_CHECKS = 2
 MAX_SOURCES = 6
 MAX_CODE_REFS = 5
 CERTAIN = 0.95  # never higher, whatever the model says
-NO_MECHANISM = 0.84  # ceiling without code read at the deployed revision
+NO_CAUSE = 0.84  # ceiling without code read at the deployed revision
 SPECULATION = 0.34  # ceiling with nothing to rest on
 
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
@@ -68,7 +69,12 @@ def _strings(value: object, limit: int | None = None) -> list[str]:
 
 
 def _verified(refs: list[str], cwd: Path | None) -> list[str]:
-    """Keep only `path:line` references naming a file inside the worktree."""
+    """Keep only `path:line` references naming source inside the worktree.
+
+    Our own manifest is refused even though it resolves: we wrote it, it is always there, and citing it
+    would pass for having read code and lift the cap that says otherwise. Matched by path rather than by
+    name, so a staged repo's own file of that name still counts.
+    """
     root = cwd.resolve() if cwd else None
     out = []
     for ref in refs:
@@ -81,6 +87,9 @@ def _verified(refs: list[str], cwd: Path | None) -> list[str]:
         # `root / path` yields path itself when absolute, so a ref could
         # otherwise be "verified" against a file outside the tree.
         target = (root / path).resolve()
+        if target == root / MANIFEST:
+            log.info("dropped code ref to our own manifest %r", ref)
+            continue
         if target.is_relative_to(root) and target.exists():
             out.append(ref)
         else:
@@ -94,7 +103,7 @@ def _capped(confidence: float, sources: list[str], refs: list[str]) -> float:
     if not sources:
         confidence = min(confidence, SPECULATION)
     elif not refs:
-        confidence = min(confidence, NO_MECHANISM)
+        confidence = min(confidence, NO_CAUSE)
     return round(min(max(confidence, 0.0), CERTAIN), 2)
 
 

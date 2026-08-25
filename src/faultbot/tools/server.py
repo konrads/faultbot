@@ -239,7 +239,7 @@ async def topology(args: dict) -> dict:
     "Releases of a service in the window, newest first, with the commit each one put into production. Check this "
     "early for every service in the chain: a deploy inside the window is the most common cause and the cheapest "
     "to act on. The commit of the release BEFORE the window is the code that was working — `git diff "
-    "<that>..<current>` in that service's directory is usually the fastest way to the mechanism. Correlation is "
+    "<that>..<current>` in that service's directory is usually the fastest way to the cause. Correlation is "
     "not proof; say so, but still rank it first when the timing fits. `at` is ISO8601 UTC; `minutes` is how "
     "far back to look; a day by default.",
     {"service": str, "at": str, "minutes": int},
@@ -248,8 +248,14 @@ async def topology(args: dict) -> dict:
 async def deploys(args: dict) -> dict:
     svc = _service(args["service"])
     window = _window(args, DEFAULT_DEPLOY_MINUTES)
-    rows = await deployments.history(svc.name, _when(args["at"]), window)
+    when = _when(args["at"])
+    rows = await deployments.history(svc.name, when, window)
     if not rows:
+        if not await deployments.tracked(svc.name, when):
+            return _error(
+                f"the deployments repo has no record of {svc.name} at all, so whether it was released is "
+                f"UNKNOWN. Do not read this as evidence that nothing shipped."
+            )
         return _result(
             f"no releases of {svc.name} in the {_hours(window)} before the alert. That is a real finding: "
             f"this fault has no deploy of ours behind it, unless the deployments repo is not the whole story."

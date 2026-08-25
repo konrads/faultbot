@@ -24,6 +24,11 @@ log = logging.getLogger(__name__)
 MIRRORS = Path(os.getenv("MIRRORS", "/tmp/faultbot/mirrors"))
 WORKTREES = Path(os.getenv("WORKTREES", "/tmp/faultbot/worktrees"))
 
+# What is staged and at which revision, written to the root of the tree for
+# the agent to read. Distinctive because a staged repo may hold a SOURCES.md
+# of its own, and named here because `report.py` refuses it as a code ref.
+MANIFEST = "FAULTBOT-SOURCES.md"
+
 # Dependency walks overlap, so investigations share mirrors. Two clones of one
 # url at once leave both failed; two fetches race for ref locks. One at a time
 # per repo. Bounded by the number of configured repos.
@@ -72,7 +77,7 @@ async def checkout(repos: dict[str, str], dirname: str) -> Path:
     """Stage every repo into one directory, each at the commit it maps to.
 
     One cwd holding every relevant service is what lets the agent follow a call across a service boundary.
-    An empty commit means the branch tip, which `SOURCES.md` flags as not deployed.
+    An empty commit means the branch tip, which `FAULTBOT-SOURCES.md` flags as not deployed.
 
     Raises if there is nothing to stage, or nothing could be: an empty tree must not read as success.
     """
@@ -106,7 +111,7 @@ async def checkout(repos: dict[str, str], dirname: str) -> Path:
         raise RuntimeError(f"no source could be staged for {', '.join(repos)}")
 
     lines += ["", "This tree is read-only. Do not modify anything."]
-    (root / "SOURCES.md").write_text("\n".join(lines))
+    (root / MANIFEST).write_text("\n".join(lines))
     return root
 
 

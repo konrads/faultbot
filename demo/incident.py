@@ -2,7 +2,7 @@
 
 An rpc-gateway deploy shrinks its connection pool, so the pool runs out and
 requests through it start failing. block-ingestor alerts because it stopped
-ingesting, but the fault is in its dependency. See SCENARIO.md.
+ingesting, but the fault is in its dependency. See README.md.
 
 The times are fixed rather than relative to now, because the deploy record is
 git history with real commit dates and the two have to agree.

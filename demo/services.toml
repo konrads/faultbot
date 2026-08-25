@@ -1,8 +1,8 @@
-# Demo topology, matching what the mocks and seed scripts serve.
+# Demo topology, matching what the mocks serve.
 # Copy to the repository root as services.toml.
 
 [rpc-gateway]
-repo              = "."   # this repository; see SCENARIO.md
+repo              = "."   # this repository; see README.md
 web               = "https://github.com/konrad/faultbot"   # for code links
 splunk_index      = "infra"
 splunk_sourcetype = "k8s:rpc-gateway"

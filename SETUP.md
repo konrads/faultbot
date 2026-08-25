@@ -59,7 +59,7 @@ python3 demo/mock_splunk.py &          # :8089, TLS with a throwaway cert
 ```
 
 Both print the alert time on startup. They serve one scenario, described in
-[demo/SCENARIO.md](demo/SCENARIO.md): an rpc-gateway deploy shrinks its
+[demo/README.md](demo/README.md): an rpc-gateway deploy shrinks its
 connection pool, and block-ingestor alerts downstream of it.
 
 The detail that makes the demo worth anything is the baselines. The `logs`

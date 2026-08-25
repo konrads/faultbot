@@ -1,15 +1,12 @@
 """The shape of a diagnosis, and the checks that make its numbers mean things.
 
-Lives beside the prompt that asks for this shape: `knowledge/prompts/contract.md` states the fields and the
-confidence rubric, and this enforces them. Change one and the other has to follow.
+`knowledge/prompts/contract.md` asks for this shape; this enforces it. Change one and the other follows.
 
-The model's own confidence is not trusted. Every number it produces is capped by what it actually did: a
-hypothesis resting on nothing is speculation whatever it claims, and one that never read the code cannot have
-established a mechanism. Code references are verified against the worktree, so a confident citation of a file
-that does not exist cannot survive.
+The model's confidence is not trusted. Every number is capped by what it actually did: a hypothesis resting
+on nothing is speculation whatever it claims, and one that never read code has no mechanism. Code references
+are checked against the worktree, so a confident citation of a file that does not exist cannot survive.
 
-A reply that is not valid JSON degrades to prose rather than failing — a worse-formatted answer beats no
-answer at 3am.
+A reply that is not valid JSON degrades to prose — a worse-formatted answer beats none at 3am.
 """
 
 from __future__ import annotations
@@ -24,8 +21,7 @@ from ..services import Deployment, commit_link, repo_name, source_link
 
 log = logging.getLogger(__name__)
 
-# How much of each field survives. Enforced here so the limits are one
-# decision: the render layer shows what it is given.
+# How much of each field survives. One decision, here; render shows what it is given.
 MAX_FINDINGS = 4
 MAX_NEXT_CHECKS = 2
 MAX_SOURCES = 6
@@ -53,8 +49,8 @@ class Finding:
 class Report:
     summary: str
     findings: list[Finding] = field(default_factory=list)
-    # commit id -> url, keyed by both the full sha and its short form, since
-    # the model writes whichever it saw.
+    # commit id -> url, keyed by full sha and short form, since the model
+    # writes whichever it saw.
     commits: dict[str, str] = field(default_factory=dict)
     prose: str = ""  # set instead of findings when the reply was not JSON
 
@@ -82,9 +78,8 @@ def _verified(refs: list[str], cwd: Path | None) -> list[str]:
         if root is None:
             out.append(ref)
             continue
-        # `root / path` yields path itself when it is absolute, so an
-        # unresolvable ref could otherwise be "verified" against a file
-        # outside the tree entirely.
+        # `root / path` yields path itself when absolute, so a ref could
+        # otherwise be "verified" against a file outside the tree.
         target = (root / path).resolve()
         if target.is_relative_to(root) and target.exists():
             out.append(ref)
@@ -106,9 +101,8 @@ def _capped(confidence: float, sources: list[str], refs: list[str]) -> float:
 def _links(refs: list[str], deployed: dict[str, Deployment]) -> dict[str, str]:
     """A browsable url per `path:line`, where the repo has a web ui.
 
-    The path's first component is the checkout directory, which names the
-    repo — so it decides which service's url and commit the ref belongs to.
-    Matching on anything else links a file into a repo it is not in.
+    The path's first component is the checkout directory, so it decides which service's url and commit the
+    ref belongs to. Matching on anything else links a file into a repo it is not in.
     """
     by_directory = {repo_name(record.repo): (name, record) for name, record in deployed.items()}
     out = {}
@@ -168,8 +162,8 @@ def parse(text: str, cwd: Path | None = None, deployed: dict[str, Deployment] | 
             )
         )
 
-    # Rank first, then trim: the cap can reorder findings, so truncating the
-    # model's own order would sometimes discard the strongest one.
+    # Rank, then trim: the caps reorder findings, so trimming the model's own
+    # order would sometimes discard the strongest.
     findings.sort(key=lambda f: -f.confidence)
     return Report(
         summary=str(body.get("summary", "")),

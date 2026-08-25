@@ -1,10 +1,10 @@
 """Stage source at a specific revision, so the agent reads what is running.
 
-Not an agent tool — the agent reads the staged tree with the built-in Read/Grep and runs its own
-`git diff` through Bash. This is the bot putting the right revision in front of it.
+Not an agent tool: the agent reads the staged tree itself and runs its own `git diff`. This is the bot
+putting the right revision in front of it.
 
-Bare mirrors are shared and cheap to refresh; a worktree per investigation is near-instant, isolated, and
-shares the mirror's object store. Cleanup is a worktree removal, not a directory full of git objects.
+Mirrors are shared and cheap to refresh; a worktree per investigation is near-instant and shares the
+mirror's objects. Cleanup removes a worktree, not a directory of git objects.
 """
 
 from __future__ import annotations
@@ -24,10 +24,9 @@ log = logging.getLogger(__name__)
 MIRRORS = Path(os.getenv("MIRRORS", "/tmp/faultbot/mirrors"))
 WORKTREES = Path(os.getenv("WORKTREES", "/tmp/faultbot/worktrees"))
 
-# Concurrent investigations share mirrors — their dependency walks overlap —
-# and two clones of the same url at once leave both of them failed, while two
-# fetches race for the same ref locks. One at a time per repo; the dict is
-# bounded by the number of repos ever staged, which is the number configured.
+# Dependency walks overlap, so investigations share mirrors. Two clones of one
+# url at once leave both failed; two fetches race for ref locks. One at a time
+# per repo. Bounded by the number of configured repos.
 _MIRROR_LOCKS: dict[str, asyncio.Lock] = {}
 
 
@@ -40,7 +39,7 @@ async def _git(cwd: Path | None, *args: str) -> tuple[int, str]:
         stderr=asyncio.subprocess.STDOUT,
     )
     out, _ = await process.communicate()
-    # communicate() waits, so returncode is set; -1 rather than 0 if it is not,
+    # communicate() waits, so returncode is set; -1 not 0 if it somehow is not,
     # because an unknown outcome must never read as success.
     code = process.returncode if process.returncode is not None else -1
     return code, out.decode("utf-8", "replace")
@@ -49,10 +48,8 @@ async def _git(cwd: Path | None, *args: str) -> tuple[int, str]:
 def _mirror_name(url: str) -> str:
     """Where a repo is mirrored on disk, unique to the whole url.
 
-    The short name alone is not enough: `acme/api` and `other/api` would share
-    a mirror, and the second checkout would find the directory already there
-    and silently stage the first one's code. Mirrors are never shown to
-    anyone, so a digest costs nothing here.
+    `acme/api` and `other/api` would otherwise share a mirror, and the second checkout would find the
+    directory there and silently stage the first one's code. Nobody sees a mirror path, so a digest is free.
     """
     return f"{repo_name(url)}-{hashlib.sha1(url.encode()).hexdigest()[:8]}"
 
@@ -74,12 +71,10 @@ async def clone_mirror(url: str) -> Path:
 async def checkout(repos: dict[str, str], dirname: str) -> Path:
     """Stage every repo into one directory, each at the commit it maps to.
 
-    A single cwd with every relevant service in it is what lets the agent follow a call across a service
-    boundary. An empty commit means the branch tip, which `SOURCES.md` then flags as not the deployed
-    revision.
+    One cwd holding every relevant service is what lets the agent follow a call across a service boundary.
+    An empty commit means the branch tip, which `SOURCES.md` flags as not deployed.
 
-    Raises if there is nothing to stage or if nothing could be staged: an empty tree must not be mistaken
-    for a successful checkout.
+    Raises if there is nothing to stage, or nothing could be: an empty tree must not read as success.
     """
     if not repos:
         raise RuntimeError("no repos to stage — is services.toml configured?")
@@ -98,8 +93,8 @@ async def checkout(repos: dict[str, str], dirname: str) -> Path:
         if rc != 0:
             log.warning("worktree %s@%s failed: %s", url, commit or "HEAD", out)
             continue
-        # The agent must know whether it is reading the deployed revision or
-        # merely the tip of the branch — a file:line means different things.
+        # A file:line means different things at the deployed revision and at
+        # the branch tip, so say which this is.
         where = (
             f"@ {commit[:12]} (deployed)"
             if commit
@@ -156,9 +151,8 @@ async def history(url: str, path: str, since: datetime, until: datetime) -> list
 async def release(dirname: str) -> None:
     """Remove one investigation's trees, and tidy only the mirrors they used.
 
-    Pruning every mirror would race with other investigations adding worktrees
-    to those same mirrors, so each tree names its own: a worktree's `.git` is a
-    file pointing back at the mirror that owns it.
+    Pruning every mirror would race with other investigations adding worktrees to them. A worktree's `.git`
+    is a file pointing at its mirror, so each tree names its own.
     """
     root = WORKTREES / dirname
     if not root.exists():

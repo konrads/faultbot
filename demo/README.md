@@ -1,8 +1,8 @@
 # The demo incident
 
-**Fault.** An rpc-gateway deploy at 14:00 reduced its connection pool from 64
-to 8. The pool runs out under normal load, and `acquire()` raises an error
-immediately instead of waiting, so requests through the gateway start failing.
+**Fault.** An rpc-gateway deploy at 14:00 cut its connection pool from 64 to
+8. The pool runs out under normal load and `acquire()` raises immediately
+instead of waiting, so requests through the gateway start failing.
 
 **Where it resides.** In `rpc-gateway` — a dependency of the service that
 alerted. `block-ingestor` alerts at 14:04 because it stopped ingesting blocks,
@@ -19,16 +19,16 @@ but the fault is not in its code.
 4. `Read` and `git diff` against the previous release — `MAX_IDLE` changed
    from 64 to 8, and `acquire()` raises when no connection is free.
 
-**Trap.** The deploy was rolled back at 15:30, so the current code shows
-`MAX_IDLE = 64` and nothing looks wrong. Only the commit that was running at
-14:04, the moment of the alert, explains the failure.
+**Trap.** The deploy was rolled back at 15:30, so current code shows
+`MAX_IDLE = 64` and nothing looks wrong. Only the commit running at 14:04
+explains the failure.
 
 ## Running it
 
 ### Once: Slack
 
-You need a workspace you can install apps into. A free personal one is easier
-than a work one, which usually needs admin approval.
+You need a workspace you can install apps into. A free personal one avoids
+the admin approval a work one usually needs.
 
 1. **Create the app.** <https://api.slack.com/apps> → *Create New App* → *From
    an app manifest* → pick the workspace → paste
@@ -39,17 +39,16 @@ than a work one, which usually needs admin approval.
    back. This is `SLACK_BOT_TOKEN`.
 3. **App-level token.** *Basic Information* → *App-Level Tokens* → *Generate
    Token and Scopes* → add the scope `connections:write` → Generate. This is
-   `SLACK_APP_TOKEN`, and it is shown only once. Enabling Socket Mode may have
-   generated it for you already — check that page before making another.
+   `SLACK_APP_TOKEN`, shown only once. Enabling Socket Mode may have generated
+   one already — check that page before making another.
 4. **Add the bot to a channel.** Create one, say `#alerts`, then click the
    channel name → *Integrations* → *Add an App* → **faultbot**. Its *Members*
    tab should then list it.
 
-The two tokens do different jobs and are easy to confuse: `xoxb-`
-authenticates the calls the bot makes, `xapp-` opens the socket Slack pushes
-events down. Both are required. `/invite @faultbot` also works, but Slack
-sometimes reads it as inviting a person to the workspace — the Integrations
-tab is unambiguous.
+The two tokens are easy to confuse: `xoxb-` authenticates the calls the bot
+makes, `xapp-` opens the socket Slack pushes events down. Both are required.
+`/invite @faultbot` also works, but Slack sometimes reads it as inviting a
+person to the workspace — the Integrations tab is unambiguous.
 
 ### Once: the repository
 
@@ -60,16 +59,15 @@ cp demo/services.toml services.toml     # the demo topology
 cp .env.template .env                   # then edit .env
 ```
 
-In `.env`, replace the two `REPLACE-ME` values with the tokens from the Slack
-steps above. Everything else in the file is already set for the demo. `.env`
-is gitignored.
+In `.env`, replace the two `REPLACE-ME` values with the tokens from above.
+Everything else is already set for the demo. `.env` is gitignored.
 
 ### Every run
 
-From the repository root, start the two mocks — each in its own
-terminal, or backgrounded as here. They print the alert time and what they
-serve on startup, and `pkill -f mock_` stops them. The Splunk one needs
-`openssl` on PATH; it generates a throwaway certificate on first run.
+From the repository root, start the two mocks — each in its own terminal, or
+backgrounded as here. They print the alert time and what they serve, and
+`pkill -f mock_` stops them. The Splunk one needs `openssl` on PATH for the
+throwaway certificate it generates on first run.
 
 ```bash
 .venv/bin/python demo/mock_prometheus.py &     # :9090
@@ -90,9 +88,9 @@ curl -sk -X POST https://localhost:8089/services/search/jobs/export \
 ```
 
 Expect `4200` before 14:02 and `620` after, and `connection pool exhausted`
-among the log lines. Splunk needs `-k` for the self-signed certificate and
-`--data-urlencode` rather than `-d`, or the `+` in the timezone offset is
-decoded as a space.
+among the log lines. Splunk needs `-k` for the self-signed certificate, and
+`--data-urlencode` rather than `-d` or the `+` in the timezone offset decodes
+as a space.
 
 Then the bot, in its own terminal and still from the repository root —
 `services.toml` and `knowledge/` are read from the working directory:
@@ -113,10 +111,10 @@ Post this in a channel the bot is in, verbatim:
 @faultbot [FIRING] block-ingestor has stopped ingesting blocks — 2026-08-24T14:04:00+00:00
 ```
 
-The timestamp is not optional here. The scenario is pinned to a fixed date, so
+The timestamp is not optional here: the scenario is pinned to a fixed date, so
 a bare `14:04Z` would be read as today and the mocks would return nothing.
-Alert on `block-ingestor` rather than the gateway — finding that the cause
-lies in its dependency is the point.
+Alert on `block-ingestor` rather than the gateway — finding the cause in its
+dependency is the point.
 
 ## What runs
 
@@ -164,13 +162,13 @@ sequenceDiagram
 
 **Fixture source.** `demo/rpc-gateway/pool.py` — a connection pool whose
 `acquire()` raises when nothing is free. Committed twice, `MAX_IDLE = 64` then
-`MAX_IDLE = 8`. Those two commits of this repository are what the deployment
-record points at, so they must not be rebased or amended.
+`MAX_IDLE = 8`. The deployment record points at those two commits, so they
+must not be rebased or amended.
 
 **`deployments.toml`.** At the repository root, which `DEPLOYMENTS_REPO` points
-at (`.`). Committed at 14:00 naming the faulty commit, then again at 15:30
-naming the good one. Those commit dates are the release times, and the git
-history of that one file is the deploy record `deploys` reads.
+at (`.`). Committed at 14:00 naming the faulty commit, again at 15:30 naming
+the good one. Those commit dates are the release times, and the history of
+that one file is the deploy record `deploys` reads.
 
 The history reads:
 
@@ -180,19 +178,18 @@ The history reads:
     08:00  rpc-gateway: connection pool
 
 **A fixed incident time.** Commit timestamps cannot be relative, so
-`incident.py` pins the incident to a date matching the fixture commits, and
-the alert message carries that timestamp. The demo is therefore reproducible
-rather than dependent on when it is run.
+`incident.py` pins the incident to a date matching the fixture commits and the
+alert message carries it. The demo is reproducible rather than dependent on
+when it is run.
 
 **Two onset times.** rpc-gateway breaks two minutes before block-ingestor, in
-both its metrics and its logs. Without that gap there is no ordering, and no
-way to tell the cause from the service downstream of it.
+both metrics and logs. Without that gap there is no ordering, and no way to
+tell cause from the service downstream of it.
 
 **Victim log lines.** The block-ingestor sourcetype carries `503 from
 rpc-gateway`, so the alerting service shows a symptom while the dependency
 shows the cause.
 
-**The expected answer.** `incident.EXPECTED` records the service and file that
-should be cited, the mechanism, the deploy that should be blamed, the
-confidence band that is justified, and what it should *not* blame — so a run
-can be judged rather than read.
+**The expected answer.** `incident.EXPECTED` records the service and file to
+cite, the mechanism, the deploy to blame, the justified confidence band, and
+what it should *not* blame — so a run can be judged rather than read.

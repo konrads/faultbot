@@ -1,11 +1,11 @@
 # Trying it out
 
 A full local run: a Slack app talking to the bot, a Prometheus and a Splunk
-holding a seeded incident, and an alert message to kick it off.
+holding a seeded incident, and an alert message to start it.
 
-Everything is optional except Slack. With no Splunk and no Prometheus the bot
-still runs — those tools fail loudly and the agent reports UNKNOWN rather than
-guessing, which is worth seeing once on purpose.
+Everything is optional except Slack. Without Splunk and Prometheus the bot
+still runs — the tools fail loudly and the agent reports UNKNOWN rather than
+guessing, worth seeing once on purpose.
 
 ---
 
@@ -16,8 +16,8 @@ guessing, which is worth seeing once on purpose.
 Go to <https://api.slack.com/apps> → **Create New App** → **From an app
 manifest**, and paste [`demo/slack-app-manifest.yaml`](demo/slack-app-manifest.yaml).
 
-That sets Socket Mode, the scopes, and the event subscriptions in one go. The
-scopes it asks for:
+That sets Socket Mode, the scopes and the event subscriptions in one go. The
+scopes:
 
 | Scope              | Why                                      |
 |--------------------|------------------------------------------|
@@ -37,15 +37,14 @@ They are different things and both are needed.
 
 ### Invite it
 
-In the channel you want to use: `/invite @faultbot`. A bot only
-receives events for channels it is in.
+In the channel you want to use: `/invite @faultbot`. A bot only receives
+events for channels it is in.
 
 ### How the two directions work
 
-* **Slack → bot**: the bot dials out over a WebSocket and holds it open, so
-  there is no public URL, no inbound firewall rule, and nothing to TLS
-  terminate. Slack pushes events down it; the bot echoes back an envelope id
-  to say "received".
+* **Slack → bot**: the bot dials out over a WebSocket and holds it open — no
+  public URL, no inbound firewall rule, nothing to TLS terminate. Slack pushes
+  events down it; the bot echoes back an envelope id to say "received".
 * **Bot → Slack**: ordinary HTTPS calls to the Web API — `chat.postMessage` to
   create its message, `chat.update` to edit it as the investigation moves.
 
@@ -59,14 +58,13 @@ python3 demo/mock_splunk.py &          # :8089, TLS with a throwaway cert
 ```
 
 Both print the alert time on startup. They serve one scenario, described in
-[demo/README.md](demo/README.md): an rpc-gateway deploy shrinks its
-connection pool, and block-ingestor alerts downstream of it.
+[demo/README.md](demo/README.md): an rpc-gateway deploy shrinks its connection
+pool, and block-ingestor alerts downstream of it.
 
-The detail that makes the demo worth anything is the baselines. The `logs`
-tool asks for the alert window **and** the same clock window 1 and 7 days
-back, and scores each signature by the difference. The mocks serve routine
-traffic for the baseline windows, so the new errors score ~0.9 and everything
-else scores 0.
+The baselines are what make the demo worth anything. The `logs` tool asks for
+the alert window **and** the same clock window 1 and 7 days back, scoring each
+signature by the difference. The mocks serve routine traffic for the baseline
+windows, so the new errors score ~0.9 and everything else 0.
 
 Check it:
 
@@ -109,17 +107,17 @@ Startup logs `connected as U…` once the socket is up.
 
 ## 4. The alert message
 
-There is exactly one hard requirement: **it must tag the bot.** Everything
-else is a hint that makes the investigation better aimed.
+One hard requirement: **it must tag the bot.** Everything else is a hint that
+aims the investigation better.
 
 ```
 <@faultbot> [FIRING] block-ingestor has stopped ingesting blocks — 2026-08-24T14:04:00+00:00
 ```
 
-Post that verbatim. The demo scenario is pinned to a fixed date, so a bare
-time like `14:04Z` would be read as today and the mocks would return nothing.
-Alert on `block-ingestor`, not the gateway — finding that the cause lies in
-its dependency is the point.
+Post that verbatim. The scenario is pinned to a fixed date, so a bare time
+like `14:04Z` would be read as today and the mocks would return nothing. Alert
+on `block-ingestor`, not the gateway — finding the cause in its dependency is
+the point.
 
 | Part             | Required | What it does                             |
 |------------------|----------|------------------------------------------|
@@ -154,8 +152,7 @@ Reply **in that thread**, tagging the bot again:
 ```
 
 It re-reads the whole thread, so a terse question still carries the
-conversation. Replies without the tag are ignored, so the team can talk in the
-thread undisturbed.
+conversation. Untagged replies are ignored, so the team can talk undisturbed.
 
 ---
 
@@ -168,9 +165,9 @@ export DEPLOYMENTS_REPO=.
 ```
 
 `deployments.toml` at the root names which commit of `demo/rpc-gateway/` was
-running. Its git history holds the 14:00 release and the 15:30 rollback, so
-the bot stages the source at the commit that was live when the alert fired —
-not the rolled-back one you would see at HEAD.
+running. Its history holds the 14:00 release and the 15:30 rollback, so the
+bot stages the source at the commit that was live when the alert fired — not
+the rolled-back one at HEAD.
 
 Without this the demo still runs; you lose deploy correlation and the agent
 reads the branch tip, which `SOURCES.md` says out loud.

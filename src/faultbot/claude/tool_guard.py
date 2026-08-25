@@ -1,13 +1,10 @@
-"""Which tool calls the agent is allowed to make.
+"""Which tool calls the agent is allowed to make: a read-only policy, enforced as a PreToolUse hook.
 
-The policy is read-only, and it is enforced as a PreToolUse hook.
-
-`allowed_tools` is a pre-approval list, not a sandbox — it means "do not prompt me", not "you may only do
-these". This is the enforcement, and it lives apart from `agent.py` because it is policy rather than plumbing:
-what the agent may touch is a decision to review on its own terms.
+`allowed_tools` is a pre-approval list, not a sandbox — "do not prompt me", not "you may only do these".
+This is the enforcement, kept apart from `agent.py` because policy and plumbing are reviewed differently.
 
 Three layers keep an investigation read-only: `allowed_tools`, this hook, and the scrubbed environment the
-subprocess runs in. Run it in a container with the worktrees mounted read-only for a fourth.
+subprocess runs in. A container with the worktrees mounted read-only would be a fourth.
 """
 
 from __future__ import annotations
@@ -24,8 +21,8 @@ from claude_agent_sdk.types import (
     PreToolUseHookInput,
 )
 
-# git is allowed because diffing the deployed commit against the previous one
-# is core to the job — but only the read-only subcommands.
+# git is allowed — diffing the deployed commit against the previous one is the
+# job — but only its read-only subcommands.
 GIT_OK = {"log", "diff", "show", "blame", "grep", "status", "rev-parse", "describe", "cat-file", "ls-files", "shortlog"}
 
 READONLY = re.compile(
@@ -41,19 +38,17 @@ MUTATING = re.compile(
 
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
-# Tools that name a path. `allowed_tools` says which tools may run, never
-# where they may look, so without this the agent can read `.env`, an ssh key,
-# or a credentials file — anything the bot's own user can read.
+# `allowed_tools` says which tools may run, never where they may look. Without
+# this the agent can read `.env`, an ssh key, anything its user can.
 PATH_ARGS = ("file_path", "path", "notebook_path")
 
 
-# `&&`, `||`, `;` and `|` all start another command, so each side has to be
-# judged on its own — otherwise a permitted first word licenses the rest of
-# the line.
+# Each side of `&&`, `||`, `;` and `|` is judged on its own, or a permitted
+# first word licenses the rest of the line.
 SEPARATORS = re.compile(r"&&|\|\||[;|\n]")
 
-# Substitution can hide any command inside an apparently harmless one, and
-# there is no honest way to read it without a shell parser.
+# Substitution hides one command inside another, and there is no honest way to
+# read it without a shell parser.
 SUBSTITUTION = re.compile(r"\$\(|`")
 
 
@@ -87,8 +82,8 @@ def refuses(tool: str, command: str, paths: tuple[str, ...] = (), root: Path | N
         if reason:
             return reason
 
-    # A permitted command still must not be aimed outside the tree: `cat` is
-    # allowlisted, and `cat ~/.aws/credentials` would otherwise be fine.
+    # A permitted command must not be aimed outside the tree: `cat` is
+    # allowlisted, so `cat ~/.aws/credentials` would otherwise pass.
     for word in command.split():
         if not word.startswith("-") and ("/" in word or word.startswith("~")) and outside(root, word):
             return f"{word} is outside the source tree for this investigation"
@@ -100,9 +95,8 @@ def _refuses_command(command: str) -> str:
     if not command:
         return ""
     if command.startswith("git "):
-        # Look for a permitted subcommand anywhere in the line rather than
-        # taking the first bare word: options carry values, and `git -C <dir>
-        # diff` would otherwise be judged on the directory.
+        # Anywhere in the line, not the first bare word: options carry values,
+        # so `git -C <dir> diff` would be judged on the directory.
         words = command.split()[1:]
         if any(w in GIT_OK for w in words):
             return ""
@@ -118,14 +112,13 @@ def _refuses_command(command: str) -> str:
 def hooks(root: Path | None) -> dict[HookEvent, list[HookMatcher]]:
     """PreToolUse hooks for one run, holding that run's source tree.
 
-    Built per investigation rather than shared: two running at once have
-    different trees, and a module-level root would let the later one decide
-    what the earlier one may read.
+    Per investigation, not shared: two running at once have different trees, and a module-level root would
+    let the later one decide what the earlier may read.
     """
 
     async def hook(hook_input: HookInput, tool_use_id: str | None, context: HookContext) -> HookJSONOutput:
-        # Registered under PreToolUse only, so this is the shape that arrives;
-        # the callback signature has to accept every event the SDK delivers.
+        # Registered under PreToolUse only, so this is what arrives; the
+        # signature must accept every event the SDK can deliver.
         event: PreToolUseHookInput = hook_input  # type: ignore[assignment]
         args = event.get("tool_input") or {}
         paths = tuple(str(args[name]) for name in PATH_ARGS if args.get(name))

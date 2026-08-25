@@ -1,9 +1,8 @@
 """Everything the bot says, and how it looks when said.
 
-Pure functions: values in, a `Message` out. The wording lives in one place and the flow module never builds
-strings — but this is a rendering layer, not a string table. It also decides Block Kit structure, sets code
-identifiers apart, resolves links, and splits prose into pieces small enough that Slack does not collapse
-them. Grouped by which flow says it.
+Pure functions: values in, a `Message` out. Not just a string table — it decides Block Kit structure, sets
+code identifiers apart, resolves links, and splits prose small enough that Slack does not collapse it.
+Grouped by which flow says it.
 """
 
 from __future__ import annotations
@@ -15,12 +14,7 @@ from ..claude.report import Finding, Report
 
 
 class Message(NamedTuple):
-    """What every render function returns.
-
-    `text` is the notification and the fallback for clients that cannot draw
-    blocks; `blocks` is the structure. Named because nine functions return it
-    and every call site was unpacking it by hand.
-    """
+    """`text` is the notification and the fallback; `blocks` is the structure."""
 
     text: str
     blocks: list[dict] | None = None
@@ -32,9 +26,8 @@ NAME = "faultbot"
 MAX_MESSAGE = 3900  # the `text` field
 MAX_SECTION = 2900  # one section's text
 
-# Slack collapses a section longer than roughly this behind "Show more", and
-# there is no way to switch that off — so prose is split across sections small
-# enough to render whole. Inferred from observation, not documented: lower it
+# Slack collapses a longer section behind "Show more" and offers no way to
+# switch that off, so prose is split to fit. Observed, not documented: lower it
 # if messages still collapse.
 VISIBLE = 300
 MAX_REASONING = 600
@@ -54,9 +47,7 @@ def progress(crumb: str) -> Message:
 def diagnosis(report: Report, unavailable: dict[str, str] | None = None) -> Message:
     """The finished investigation: summary, ranked findings, and what was missed.
 
-    Blocks give the structure a single text blob cannot. There is no header
-    block — Slack already labels the message with the app's name, and one
-    repeating it just says "faultbot" twice.
+    No header block — Slack already labels the message with the app's name.
     """
     blocks: list[dict] = []
 
@@ -125,9 +116,7 @@ def thinking() -> Message:
 def _working(what: str, icon: str = ":mag:") -> Message:
     """An in-flight message, as a context block.
 
-    Context is Slack's smallest, greyest text — a stronger signal that this is
-    not the answer than italics alone, and visibly different from the header
-    and sections a finished diagnosis is built from.
+    Context is Slack's smallest, greyest text: a stronger "not the answer yet" than italics alone.
     """
     text = f"{icon} {NAME} {what}"
     return Message(text, [_context(f"{icon} _{NAME}_ {what}")])
@@ -144,9 +133,8 @@ def answer(text: str) -> Message:
 def unparsed(known: list[str]) -> Message:
     """Refuse an alert that names no known service.
 
-    Alerts are generated, so a malformed one means the alerting is wrong, not
-    the reader. Better to say so than to sweep every service and report that
-    nothing is obviously broken.
+    Alerts are generated, so a malformed one means the alerting is wrong. Better to say so than to sweep
+    every service and report nothing obviously broken.
     """
     text = (
         f":warning: {NAME} could not read that as an alert — it names none of "
@@ -165,11 +153,9 @@ def failed(reason: str) -> str:
     return _fit(f":warning: {NAME} failed: {reason}")
 
 
-# What is worth setting apart in prose. The commit pattern requires a digit,
-# or ordinary words spelled from hex letters — "defaced", "feedbacc" — would
-# be set in monospace mid-sentence. Deliberately narrow: highlighting
-# everything is the same as highlighting nothing, and timestamps and
-# percentages already read as data without help.
+# What is worth setting apart in prose. The commit pattern needs a digit, or
+# hex-lettered words — "defaced", "feedbacc" — end up in monospace mid-sentence.
+# Narrow on purpose: timestamps and percentages already read as data.
 _MARKUP = re.compile(
     r"""(?P<commit>\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b)
       | (?P<call>\b[A-Za-z_]\w*\(\))
@@ -179,8 +165,7 @@ _MARKUP = re.compile(
     re.VERBOSE,
 )
 
-# Spans the model already formatted: a code span, or a <url|label> link.
-# Rewriting inside either would corrupt it.
+# Already formatted by the model; rewriting inside either would corrupt it.
 _FORMATTED = re.compile(r"`[^`]*`|<[^>]*>")
 
 
@@ -204,8 +189,8 @@ def _rich(text: str, commits: dict[str, str]) -> str:
 def _shown(text: str) -> int:
     """How long this looks on screen.
 
-    A link is written `<url|label>` but displays as the label alone, so the
-    raw string is far longer than what Slack measures for truncation.
+    A link is written `<url|label>` but displays as the label, so the raw string is far longer than what
+    Slack measures.
     """
     return len(re.sub(r"<[^|>]*\|([^>]*)>", r"\1", text).replace("`", ""))
 
@@ -213,8 +198,7 @@ def _shown(text: str) -> int:
 def _chunks(text: str, limit: int = VISIBLE) -> list[str]:
     """Split prose into pieces that render without being collapsed.
 
-    Broken at sentence ends so each chunk reads as a whole thought; a single
-    sentence longer than the limit is left alone rather than cut mid-clause.
+    Broken at sentence ends; a single sentence over the limit is left alone rather than cut mid-clause.
     """
     chunks: list[str] = []
     for sentence in re.split(r"(?<=[.!?]) +", text.strip()):
@@ -230,8 +214,7 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _fit(text: str) -> str:
-    """Slack refuses an over-long message, and a refused message is worse than
-    a shortened one — the thread would be left on "investigating"."""
+    """A refused message is worse than a shortened one: the thread would sit on "investigating"."""
     return _clip(text, MAX_MESSAGE)
 
 
@@ -241,8 +224,7 @@ SEGMENTS = 10
 def _bar(confidence: float) -> str:
     """A ten-segment bar, readable before the number beside it is.
 
-    Block characters in a code span, which Slack paints one colour whatever
-    they contain — the length carries the meaning, not the shade.
+    Slack paints a code span one colour whatever it contains, so length carries the meaning, not shade.
     """
     filled = round(confidence * SEGMENTS)
     return "█" * filled + "░" * (SEGMENTS - filled)

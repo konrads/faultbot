@@ -1,8 +1,7 @@
 """Prometheus: when did the symptom start, and a raw query escape hatch.
 
-`describe_onset` is the important one. Ordering anomalies by first occurrence is how you tell the service
-that broke from the services downstream of it that merely went quiet, and that ordering is only as good as
-the onset time.
+`describe_onset` is the important one: ordering anomalies by first occurrence separates the service that
+broke from the ones downstream that merely went quiet, and that ordering is only as good as the onset time.
 """
 
 from __future__ import annotations
@@ -16,12 +15,15 @@ from datetime import UTC, datetime, timedelta
 import aiohttp
 
 from .. import alert
-from . import reachable
 
 log = logging.getLogger(__name__)
 
 URL = os.getenv("PROMETHEUS_URL", "").rstrip("/")
 TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("PROMETHEUS_TIMEOUT", "30")))
+
+# The preflight is short, because it delays every investigation — including
+# ones that can proceed without metrics.
+PREFLIGHT = aiohttp.ClientTimeout(total=3)
 
 MIN_SIDE = 3  # points either side of a candidate knee
 MIN_CHANGE = 0.25  # ignore movement smaller than this, in either direction
@@ -31,7 +33,16 @@ async def unavailable_reason() -> str:
     """ "" if queries will work, else why they will not."""
     if not URL:
         return "PROMETHEUS_URL is not set"
-    return await reachable.unavailable_reason("prometheus", f"{URL}/api/v1/query", params={"query": "1"})
+    try:
+        async with (
+            aiohttp.ClientSession(timeout=PREFLIGHT) as session,
+            session.get(f"{URL}/api/v1/query", params={"query": "1"}) as res,
+        ):
+            # Any answer proves the host is good, so only a refused credential
+            # means a query would really fail.
+            return f"prometheus rejected the request ({res.status})" if res.status in (401, 403) else ""
+    except Exception as e:  # noqa: BLE001 - any failure means unavailable
+        return f"{type(e).__name__}: {e}"
 
 
 def graph_link(query: str, minutes: int) -> str:

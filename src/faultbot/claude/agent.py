@@ -1,7 +1,7 @@
 """Running one Agent SDK query to completion.
 
 `investigate()` and `follow_up()` are the same operation — build a prompt, run it, return an answer or a
-failure — so they share `_run()` and differ only in the prompt. The prompts themselves live in `prompts.py`.
+failure — so they share `_run()` and differ only in the prompt. The prompts live in `prompts.py`.
 """
 
 from __future__ import annotations
@@ -29,18 +29,16 @@ log = logging.getLogger(__name__)
 
 MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5")
 
-# The only ceiling on what one investigation costs. Lower it to cap spend at
-# the price of shallower work; there is no token budget beyond this.
+# The only ceiling on what an investigation costs. Lower it to cap spend at the
+# price of shallower work; there is no token budget.
 MAX_TURNS = int(os.getenv("CLAUDE_MAX_TURNS", "30"))
 
-# Built-ins plus every observability tool. The MCP names come from the server
-# rather than being restated, so a tool added there cannot end up registered
-# but not permitted.
+# The MCP names come from the server rather than being restated, so a tool
+# added there cannot end up registered but not permitted.
 BUILTINS = ("Read", "Grep", "Glob", "Bash", "WebSearch")
 TOOLS = [*BUILTINS, *tools.TOOL_NAMES]
 
-# The same idea as `tools.CRUMB_ARGS`, for the built-ins this module enables:
-# which argument says what the call was about.
+# As `tools.CRUMB_ARGS`, for the built-ins this module enables.
 BUILTIN_CRUMB_ARGS = {
     "Read": ("file_path",),
     "Grep": ("pattern",),
@@ -49,13 +47,12 @@ BUILTIN_CRUMB_ARGS = {
     "WebSearch": ("query",),
 }
 
-# What the CLI subprocess is allowed to see. It inherits os.environ otherwise,
-# which would put SPLUNK_TOKEN and both Slack tokens inside reach of every
-# Bash call the agent makes. The tools hold those credentials in this process
-# and use them on the agent's behalf; the agent never needs them itself.
+# What the CLI subprocess may see. It inherits os.environ otherwise, putting
+# SPLUNK_TOKEN and both Slack tokens within reach of every Bash call. The tools
+# hold those in this process and use them on the agent's behalf.
 #
-# Anthropic auth is the exception — the CLI cannot run without it, so it is
-# passed through and protected by the path confinement in `tool_guard`.
+# Anthropic auth is the exception: the CLI cannot run without it, so it passes
+# through and relies on the path confinement in `tool_guard`.
 PASSTHROUGH = (
     "PATH",
     "HOME",
@@ -81,8 +78,7 @@ CRUMB_WIDTH = 70
 def _crumb(block: ToolUseBlock) -> str:
     """One line summarising a tool call, for the progress display.
 
-    Which argument to show is declared beside each tool rather than listed
-    here, so adding a tool cannot quietly degrade the progress line.
+    Which argument to show is declared beside each tool, so adding one cannot quietly degrade this.
     """
     name = block.name.removeprefix(f"mcp__{tools.MCP_NAME}__")
     wanted = tools.CRUMB_ARGS.get(name) or BUILTIN_CRUMB_ARGS.get(name)
@@ -99,11 +95,7 @@ ProgressFn = Callable[[str], Awaitable[None]]
 
 
 class Answer(NamedTuple):
-    """What one run produced.
-
-    `ok` false means `text` is why it failed rather than what it found — the
-    caller shows either, so the flag is the only thing distinguishing them.
-    """
+    """What one run produced. `ok` false means `text` is why it failed, not what it found."""
 
     ok: bool
     text: str
@@ -138,10 +130,7 @@ async def _run(
     cwd: Path | None,
     progress: ProgressFn | None,
 ) -> Answer:
-    """Run one query to completion.
-
-    `progress` is an async callable given a one-line crumb per tool call; failures in it are never fatal.
-    """
+    """Run one query to completion. `progress` takes a crumb per tool call; failures in it are never fatal."""
     options = ClaudeAgentOptions(
         model=MODEL,
         system_prompt=prompts.system(investigating=investigating),
@@ -149,8 +138,8 @@ async def _run(
         cwd=str(cwd) if cwd else None,
         allowed_tools=TOOLS,
         hooks=tool_guard.hooks(cwd.resolve() if cwd else None),
-        # Isolate from the operator's own Claude Code config — without this the
-        # agent inherits whatever MCP servers and tools they happen to have.
+        # Without this the agent inherits whatever MCP servers and tools the
+        # operator's own Claude Code config happens to have.
         env=_env(),
         setting_sources=[],
         strict_mcp_config=True,

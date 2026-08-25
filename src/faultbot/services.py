@@ -1,9 +1,7 @@
 """What each service is: where its code lives, how to observe it, what it needs.
 
-This is the thing that replaces a human's tribal knowledge of "what else do I
-check". Without it the agent has to be told an index and a metric name; with
-it, tools take a service name and the dependency walk decides what source to
-stage. Keep it in version control and review it like code.
+The tribal knowledge of "what else do I check", written down. Tools take a service name; the dependency walk
+decides what source to stage. Review it like code.
 
 Loaded from `services.toml` in the working directory. Format:
 
@@ -31,18 +29,16 @@ log = logging.getLogger(__name__)
 
 CONFIG = Path("services.toml")
 
-# How far down the dependency graph to stage source and sweep. Two levels
-# covers "the thing it calls, and the thing that calls".
+# Two levels covers "the thing it calls, and the thing that calls".
 DEPTH = int(os.getenv("DEPENDENCY_DEPTH", "2"))
 
 
 @dataclass
 class Deployment:
-    """What is running for one service, as recorded by the deployments repo.
+    """What is running for one service, per the deployments repo.
 
-    Lives here rather than in the tool that reads it: `services`, `git`, the
-    report parser and the Slack layer all need to name this type, and only
-    this module is below all of them.
+    Lives here, not in the tool that reads it: four modules need to name this type, and only this one is
+    below all of them.
     """
 
     service: str
@@ -53,16 +49,14 @@ class Deployment:
 def repo_name(url: str) -> str:
     """The repo's short name, used as its directory inside a checkout.
 
-    This is what the agent sees at the head of every path it cites, so it
-    stays readable. A local path like `.` has no usable last component, so
-    fall back to what it resolves to.
+    The agent sees this at the head of every path it cites, so it stays readable. A local path like `.` has
+    no usable last component, so fall back to what it resolves to.
 
-    Owned here because two unrelated modules depend on the same answer: `git`
-    when it stages a tree, and the report parser when it reads a cited path
-    back to the repo it came from.
+    Owned here because `git` needs it to stage a tree and the report parser needs it to read a cited path
+    back to its repo.
     """
-    # An ssh url separates host from path with `:`, not `/`, so a repo with
-    # no owner segment — `git@host:api.git` — keeps the host without it.
+    # An ssh url separates host from path with `:`, so `git@host:api.git`
+    # would keep the host if we split on `/` alone.
     name = re.split(r"[/:]", url.rstrip("/"))[-1].removesuffix(".git")
     return name if name not in ("", ".", "..") else Path(url).resolve().name
 
@@ -70,29 +64,26 @@ def repo_name(url: str) -> str:
 @dataclass
 class Service:
     name: str
-    # Fallback only. The deployments repo is authoritative for both the url
-    # and the revision; this is for services it does not cover.
+    # Fallback only: the deployments repo is authoritative for url and revision.
     repo: str = ""
-    # Browsable url for the repo, if it has one, so a cited file:line can be
-    # linked rather than just named. GitHub/GitLab style paths are assumed.
+    # Browsable url, so a cited file:line links rather than just names. GitHub/GitLab paths assumed.
     web: str = ""
 
     splunk_index: str = ""
     splunk_sourcetype: str = ""
     depends_on: list[str] = field(default_factory=list)
 
-    # Which log lines are worth clustering. Pulling everything drowns the
-    # scoring in routine INFO; pulling only ERROR misses the warning that
-    # preceded it, so hot_patterns lets specific lower-level lines through.
+    # Which lines are worth clustering. Everything drowns the scoring in routine
+    # INFO; ERROR alone misses the warning before it, so hot_patterns lets named
+    # lower-level lines through.
     log_levels: list[str] = field(default_factory=lambda: ["ERROR", "WARN"])
     hot_patterns: list[str] = field(default_factory=list)
 
     # Where the log text lives in a Splunk event, if not `message`.
     message_field: str = "message"
 
-    # name -> PromQL. `throughput` is the one the agent reaches for first, so
-    # give every service one; `errors`, `latency` and `saturation` are the
-    # conventional others.
+    # name -> PromQL. The agent reaches for `throughput` first, so give every
+    # service one; `errors`, `latency`, `saturation` are the conventional rest.
     metrics: dict[str, str] = field(default_factory=dict)
 
     def spl(self) -> str:
@@ -102,8 +93,7 @@ class Service:
             parts.append(f"sourcetype={self.splunk_sourcetype}")
         levels = " OR ".join(f"level={lv}" for lv in self.log_levels)
         hot = " OR ".join(f'"{p}"' for p in self.hot_patterns)
-        # Either clause is enough: an ERROR, or a line matching a hot pattern
-        # whatever its level.
+        # Either is enough: an ERROR, or a hot pattern at any level.
         clauses = [f"({c})" for c in (levels, hot) if c]
         if clauses:
             parts.append("(" + " OR ".join(clauses) + ")")
@@ -150,8 +140,7 @@ def commit_link(service: str, commit: str) -> str:
 def fanout(root: str, depth: int = DEPTH) -> list[str]:
     """Ordered, de-duplicated dependency walk from the alerting service.
 
-    Breadth-first, so the closest dependencies come first — which is also the order they are most likely to be
-    the cause.
+    Breadth-first: closest dependencies first, which is also likeliest-cause order.
     """
     order: list[str] = []
     frontier = [(root, 0)]
@@ -179,9 +168,9 @@ def mentioned(text: str) -> str | None:
 def repos(root: str | None, deployed: dict[str, Deployment] | None = None, depth: int = DEPTH) -> dict[str, str]:
     """{git url: commit} for the services worth having on disk.
 
-    An unrecognised alert stages everything — better a slow investigation than one that cannot read the code.
-    `deployed` is what the deployments repo said was running; a service missing from it falls back to its
-    configured url at the branch tip, which SOURCES.md then flags as not deployed.
+    An unrecognised alert stages everything: better slow than unable to read the code. A service the
+    deployments repo does not cover falls back to its configured url at the branch tip, which SOURCES.md
+    flags as not deployed.
     """
     deployed = deployed or {}
     out = {}

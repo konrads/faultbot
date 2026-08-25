@@ -8,14 +8,14 @@ Use this only when asked for a postmortem or write-up. Sections in this order:
 a log signature, a deploy). Start before the onset, end at recovery.
 
 **Root cause** — the mechanism, with `file:line`. Not "the deploy broke it"
-but what the changed code does differently and why that produces the observed
+but what the changed code does differently, and why that produces the
 symptom.
 
 **Contributing factors** — what made it worse or slower to find. Missing
 alerting, a retry that amplified load, a dashboard that lied.
 
-**Impact** — measured, not estimated where possible. Duration, and what was
-degraded or lost.
+**Impact** — measured rather than estimated where possible. Duration, and
+what was degraded or lost.
 
 **What went well** — genuinely, not filler. Fast detection, a clean rollback,
 good logging.

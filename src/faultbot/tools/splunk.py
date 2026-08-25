@@ -1,9 +1,8 @@
 """Splunk: log signatures ranked by novelty, plus a raw search escape hatch.
 
-The ranking is the point. Raw log volume is unreadable and the loudest errors are usually the ones that are
-always loud. What matters is which signatures are NEW relative to the same clock window on previous days — a
-line that fired twelve times and never before is the story; one that fired ten thousand times and also fired
-ten thousand times last week is furniture.
+The ranking is the point: the loudest errors are usually the ones that are always loud. What matters is which
+signatures are new relative to the same clock window on previous days — a line that fired twelve times and
+never before is the story; one that fired ten thousand times last week too is furniture.
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ import aiohttp
 
 from .. import alert
 from ..services import Service
-from . import reachable
 
 log = logging.getLogger(__name__)
 
@@ -40,10 +38,13 @@ TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("SPLUNK_TIMEOUT", "60")))
 
 MAX_ROWS = 120  # what a raw search returns to the agent
 
-# Which signatures are worth the agent's attention. Below ANOMALOUS a
-# signature is behaving as it always does; the caps stop one noisy service
-# filling the answer. Here rather than in the tool because what counts as
-# anomalous is a property of the score, not of how it is displayed.
+# The preflight is short, because it delays every investigation — including
+# ones that can proceed without logs.
+PREFLIGHT = aiohttp.ClientTimeout(total=3)
+
+# Below ANOMALOUS a signature is behaving as it always does; the caps stop one
+# noisy service filling the answer. Here rather than in the tool because what
+# counts as anomalous is a property of the score, not of the display.
 ANOMALOUS = 0.2
 MAX_SHOWN = 25
 MAX_WITHOUT_ANOMALIES = 10
@@ -64,8 +65,8 @@ _SUBS = [
     (re.compile(r"\b\d{4}-\d{2}-\d{2}[T ][\d:.]+\b"), "<ts>"),
     (re.compile(r"\b\d+(\.\d+)?(ms|s|us|ns|MB|GB|KB)\b"), "<dur>"),
     (re.compile(r"\b\d+\.\d+\.\d+\.\d+(:\d+)?\b"), "<ip>"),
-    # Every standalone integer, not just long ones: counts like "8 idle of
-    # 64" vary run to run and are exactly what should cluster together.
+    # Every standalone integer, not just long ones: counts like "8 idle of 64"
+    # vary run to run and are exactly what should cluster.
     (re.compile(r"\b\d+\b"), "<n>"),
 ]
 
@@ -74,12 +75,20 @@ async def unavailable_reason() -> str:
     """ "" if searches will work, else why they will not."""
     if not HOST or not TOKEN:
         return "SPLUNK_HOST / SPLUNK_TOKEN are not set"
-    return await reachable.unavailable_reason(
-        "splunk",
-        f"https://{HOST}:{PORT}/services/server/info",
-        ssl=VERIFY_SSL,
-        headers={"Authorization": f"Bearer {TOKEN}"},
-    )
+    try:
+        async with (
+            aiohttp.ClientSession(timeout=PREFLIGHT) as session,
+            session.get(
+                f"https://{HOST}:{PORT}/services/server/info",
+                ssl=VERIFY_SSL,
+                headers={"Authorization": f"Bearer {TOKEN}"},
+            ) as res,
+        ):
+            # Any answer proves the host and TLS are good, so only a refused
+            # credential means a search would really fail.
+            return f"splunk rejected the request ({res.status})" if res.status in (401, 403) else ""
+    except Exception as e:  # noqa: BLE001 - any failure means unavailable
+        return f"{type(e).__name__}: {e}"
 
 
 def search_link(spl: str, earliest: datetime, latest: datetime) -> str:
@@ -115,13 +124,12 @@ class Signature:
     def score(self) -> float:
         """0..1. Novel signatures win; multiples of a baseline win less.
 
-        Zero means two different things, and both are honest: a signature
-        firing at its usual rate, or one whose baseline could not be read.
-        Neither is worth reading before something that is genuinely new.
+        Zero honestly covers two cases: firing at its usual rate, or a
+        baseline that could not be read. Neither beats something new.
         """
         if not self.baselined:
-            # No baseline loaded, so novelty is unknown. Scoring it as novel
-            # would turn a failed query into the strongest evidence there is.
+            # Novelty unknown. Scoring it as novel would turn a failed query
+            # into the strongest evidence there is.
             return 0.0
         if self.baseline <= 0.5:
             # Genuinely new. Damped by how few times it actually fired, so a
@@ -141,8 +149,7 @@ class Signature:
 def worth_reading(signatures: list[Signature]) -> list[Signature]:
     """The signatures to put in front of the agent, most anomalous first.
 
-    When nothing stands out, show the loudest few rather than nothing: an
-    empty list would read as "no logs", which is a different finding.
+    When nothing stands out, the loudest few — an empty list reads as "no logs", a different finding.
     """
     anomalous = [s for s in signatures if s.score > ANOMALOUS]
     return anomalous[:MAX_SHOWN] or signatures[:MAX_WITHOUT_ANOMALIES]
@@ -194,7 +201,7 @@ def _messages(rows: list[dict], field: str = "message") -> list[tuple[datetime |
 async def signatures(service: Service, at: datetime, lookback: timedelta) -> list[Signature]:
     """Cluster the window's log lines and score each against its baselines.
 
-    `service` is a services.Service — it owns the query shape, so nothing site-specific lives in this module.
+    The Service owns the query shape, so nothing site-specific lives here.
     """
     spl = service.spl()
     window = (at - lookback, at + alert.TAIL)
@@ -216,8 +223,8 @@ async def signatures(service: Service, at: datetime, lookback: timedelta) -> lis
         if ts and (s not in first or ts < first[s]):
             first[s] = ts
 
-    # A baseline window that failed to load is dropped rather than counted as
-    # zero — treating it as zero would make every signature look novel.
+    # A baseline window that failed to load is dropped, not counted as zero,
+    # which would make every signature look novel.
     baselines = [
         Counter(normalise(m) for _, m in _messages(r, service.message_field))
         for r in results[1:]

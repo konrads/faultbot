@@ -37,8 +37,7 @@ def _error(text: str) -> dict:
 def _reports_failure(handler: Handler) -> Handler:
     """Turn any exception into a tool error the agent can act on.
 
-    Every tool needs this and none should differ: a tool that raised means UNKNOWN, and the agent has to be
-    told so in the result rather than left to infer it from a missing answer.
+    A tool that raised means UNKNOWN, and the agent has to be told so rather than left to infer it.
     """
 
     @wraps(handler)
@@ -46,8 +45,8 @@ def _reports_failure(handler: Handler) -> Handler:
         try:
             return await handler(args)
         except Exception as e:
-            # One line: a backend being down is an expected condition, not a
-            # crash, and a traceback per tool call buries everything else.
+            # A backend being down is expected, not a crash, and a traceback
+            # per tool call buries everything else.
             log.warning("%s failed: %s: %s", handler.__name__, type(e).__name__, e)
             log.debug("%s traceback", handler.__name__, exc_info=e)
             return _error(
@@ -191,8 +190,8 @@ async def promql(args: dict) -> dict:
         f"{s.name}\n" + "\n".join(f"  {t:%H:%M:%S}  {v:.6g}" for t, v in s.points[:MAX_POINTS])
         for s in series[:MAX_SERIES]
     )
-    # Say when the answer is partial. Reasoning over a silently cut series is
-    # exactly the mistake every other tool here is careful not to invite.
+    # Say when the answer is partial: reasoning over a silently cut series is
+    # the mistake every other tool here avoids inviting.
     cut = [
         what
         for what, shown, total in (
@@ -279,9 +278,9 @@ async def unavailable() -> dict[str, str]:
 MCP_NAME = "obs"
 TOOLS = [logs, splunk_search, metrics, promql, topology, deploys]
 
-# Which argument says what a call was about, for the one-line progress crumb.
-# First match wins. Kept beside the tool list rather than in the caller, so a
-# tool cannot be added without deciding how it reads while it runs.
+# Which argument says what a call was about, for the progress crumb; first
+# match wins. Beside the tool list, so a tool cannot be added without deciding
+# how it reads while it runs.
 CRUMB_ARGS = {
     "logs": ("service",),
     "splunk_search": ("spl",),

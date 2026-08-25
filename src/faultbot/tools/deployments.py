@@ -1,7 +1,7 @@
 """What was deployed, read out of a deployments repo.
 
 A GitOps repo is already an append-only, timestamped record of every release,
-so no deploy API is needed: a commit touching a service IS that service's
+so no deploy API is needed: a commit touching a service is that service's
 deploy, and the file at that commit says which revision went out.
 
 The file is TOML, one table per service, and holds only what a deploy is:
@@ -10,9 +10,8 @@ The file is TOML, one table per service, and holds only what a deploy is:
     repo   = "git@github.com:acme/block-ingestor.git"
     commit = "4f2a1c9d3e..."
 
-Everything is read AS OF the alert time rather than now. Reading HEAD would
-show the state after any rollback, so the agent would investigate code that
-was not running when the fault happened.
+Everything is read as of the alert time. HEAD would show the state after any
+rollback — code that was not running when the fault happened.
 """
 
 from __future__ import annotations

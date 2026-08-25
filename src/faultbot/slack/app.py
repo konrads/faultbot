@@ -29,14 +29,12 @@ from .sessions import Session
 log = logging.getLogger(__name__)
 app = AsyncApp(token=os.environ["SLACK_BOT_TOKEN"])
 
-# An alert storm delivers everything at once, and each investigation costs an
-# agent run, several git operations and real API spend. Beyond this they queue
-# rather than all starting at once.
+# An alert storm arrives at once, and each investigation costs an agent run,
+# several git operations and real API spend. Beyond this they queue.
 MAX_CONCURRENT = int(os.getenv("MAX_CONCURRENT", "10"))
 RUNNING = asyncio.Semaphore(MAX_CONCURRENT)
 
-# Spawned work, held only so the event loop does not garbage-collect a task
-# mid-investigation. Discarded once each finishes.
+# Spawned work, held only so a task is not garbage-collected mid-investigation.
 TASKS: set[asyncio.Task] = set()
 
 ME: str | None = None  # our own user id, filled at startup
@@ -45,16 +43,15 @@ MY_BOT_ID: str | None = None  # our bot id, for messages we post
 
 @app.event("message")
 async def on_message(event) -> None:
-    # Edits, deletions and joins are not work. A bot_message may well be — an
+    # Edits, deletions and joins are not work. A bot_message may be — an
     # alerting integration posting the incident — but never our own.
     if event.get("subtype") not in (None, "bot_message"):
         return
     if event.get("user") == ME or event.get("bot_id") == MY_BOT_ID:
         return
 
-    # One rule for everything: we act only when tagged. An incident message
-    # tags several people, us among them; a follow-up tags us again. Anything
-    # untagged is the team talking to each other, and stays undisturbed.
+    # One rule: we act only when tagged. Anything untagged is the team talking
+    # to each other, and stays undisturbed.
     text = event.get("text", "")
     if f"<@{ME}>" not in text:
         return
@@ -98,8 +95,8 @@ async def followup(channel: str, thread_ts: str, question: str) -> None:
         return
 
     ts = await _post(channel, thread_ts, render.thinking())
-    # The alert is the message that started the thread, so a session whose
-    # tree has been reaped can be rebuilt without any stored state.
+    # The alert is the message that started the thread, so a reaped session
+    # can be rebuilt without any stored state.
     alert = alerts.parse(transcript[0]["text"], alerts.posted_at(thread_ts))
     session = await sessions.for_thread(channel, thread_ts, alert)
     await _run(
@@ -125,8 +122,8 @@ async def _run(
 ) -> None:
     """Run the agent and put the outcome in the message we already posted.
 
-    Both flows share this: the same failure contract (the thread always hears back, whatever went wrong) and
-    the same session bookkeeping. They differ only in what they ask and how a success is worded.
+    Both flows share the failure contract — the thread always hears back — and the session bookkeeping. They
+    differ only in what they ask and how a success is worded.
     """
     async with RUNNING:
         with session.working():
@@ -143,8 +140,8 @@ async def _run(
 def _diagnosis_of(session: Session, missing: dict[str, str]) -> Callable[[str], render.Message]:
     """How this investigation turns the agent's reply into a message.
 
-    Parsing is where the model's confidence gets checked against what it actually did, so it happens before
-    anything reaches the channel.
+    Parsing checks the model's confidence against what it actually did, so it happens before anything is
+    posted.
     """
 
     def diagnosis(body: str) -> render.Message:
@@ -168,8 +165,8 @@ async def _announce_missing(progress: Progress) -> dict[str, str]:
 def _spawn(coro: Coroutine) -> None:
     """Run work in the background, holding a reference until it finishes.
 
-    Slack must be acked within three seconds and an investigation takes minutes, so handlers spawn. A bare
-    create_task keeps only a weak reference, which lets a long investigation be collected mid-run.
+    Slack must be acked within three seconds and an investigation takes minutes. A bare create_task keeps
+    only a weak reference, which lets a long run be collected mid-flight.
     """
     task = asyncio.create_task(coro)
     TASKS.add(task)
@@ -189,9 +186,8 @@ async def _replace(channel: str, ts: str, message: render.Message) -> None:
     try:
         await app.client.chat_update(channel=channel, ts=ts, text=message.text, blocks=message.blocks)
     except Exception as e:
-        # A refused send would otherwise escape and leave the thread sitting
-        # on "investigating" for ever, which is the one outcome the flows
-        # exist to prevent.
+        # A refused send would otherwise leave the thread on "investigating"
+        # for ever, the one outcome the flows exist to prevent.
         log.exception("could not post the result")
         await app.client.chat_update(channel=channel, ts=ts, text=render.failed(f"could not post the result: {e}"))
 

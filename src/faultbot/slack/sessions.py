@@ -1,8 +1,7 @@
 """The source tree an investigation works in, and how long it is kept.
 
-A cache, not the source of truth. Whether a thread is the bot's is decided by looking at the thread itself,
-and a released tree is rebuilt on demand — so losing this to a restart costs a re-checkout, not an
-investigation.
+A cache, not the source of truth: thread ownership is read from the thread, and a released tree is rebuilt
+on demand. Losing this to a restart costs a re-checkout, not an investigation.
 """
 
 from __future__ import annotations
@@ -44,8 +43,8 @@ class Session:
     def working(self):
         """Hold the tree for the duration of a run.
 
-        A count rather than a flag: two follow-ups can overlap on one thread, and a boolean would be cleared
-        by whichever finished first, leaving the reaper free to delete the tree under the other.
+        A count, not a flag: two follow-ups can overlap on one thread, and the first to finish would clear
+        a boolean while the other still ran.
         """
         self.runs += 1
         try:
@@ -59,9 +58,9 @@ SESSIONS: dict[tuple[str, str], Session] = {}
 
 
 async def for_thread(channel: str, thread_ts: str, alert: Alert) -> Session:
-    """The thread's source tree, staged now if it is missing.
+    """The thread's source tree, staged now if missing.
 
-    The alerting service's dependency walk decides what to stage, so the agent can follow a call across a
+    The alerting service's dependency walk decides what to stage, so a call can be followed across a
     service boundary.
     """
     key = (channel, thread_ts)
@@ -70,8 +69,8 @@ async def for_thread(channel: str, thread_ts: str, alert: Alert) -> Session:
         session.used = time.monotonic()
         return session
 
-    # What was running when it broke — not what is running now, which may be
-    # a rollback that happened after the alert.
+    # What was running when it broke, not what is now — which may be a
+    # rollback made after the alert.
     deployed = await deployments.at(alert.at)
     dirname = f"{channel}-{thread_ts.replace('.', '')}"
     cwd = await git.checkout(services.repos(alert.service, deployed), dirname)
@@ -83,8 +82,7 @@ async def for_thread(channel: str, thread_ts: str, alert: Alert) -> Session:
 async def reap() -> None:
     """Drop idle trees, for as long as the bot runs.
 
-    A follow-up arriving after its tree has gone simply pays for a re-checkout, which is why this can be
-    aggressive.
+    A follow-up arriving after its tree has gone just pays for a re-checkout, so this can be aggressive.
     """
     while True:
         await asyncio.sleep(REAP_EVERY)

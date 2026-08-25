@@ -14,9 +14,8 @@ log = logging.getLogger(__name__)
 class Progress:
     """Edits one Slack message as the investigation moves.
 
-    Coalescing, not queueing: `chat.update` rate-limits around 1/s, and a backlog of stale crumbs is worse
-    than none — only the latest is ever sent. Progress is never load-bearing, so failures are logged and
-    dropped.
+    Coalescing, not queueing: `chat.update` rate-limits around 1/s, and stale crumbs are worse than none, so
+    only the latest is sent. Never load-bearing, so failures are logged and dropped.
     """
 
     def __init__(self, client, channel: str, ts: str, min_interval: float = 1.2):
@@ -25,8 +24,8 @@ class Progress:
         self.min_interval = min_interval
         self._pending: str | None = None
         self._last = 0.0
-        # Held here, so unlike other spawned work this task cannot be
-        # collected mid-flight and needs no separate registry.
+        # Held here, so unlike other spawned work it needs no registry to
+        # survive garbage collection.
         self._task: asyncio.Task | None = None
 
     async def __call__(self, crumb: str) -> None:

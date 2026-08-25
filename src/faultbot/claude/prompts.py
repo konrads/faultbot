@@ -1,12 +1,10 @@
 """Everything we tell Claude, assembled from markdown under `knowledge/`.
 
-`prompts/alert.md` states the parsed alert. `prompts/method.md` always
-applies. `prompts/contract.md` applies to an investigation, whose answer is parsed
-and checked by `report.py` — the two describe the same shape, so editing one means editing the other.
-`prompts/prose.md` applies to a follow-up, which answers a person rather than producing a record. The runbooks
-sit alongside in `knowledge/*.md`.
+`prompts/alert.md` states the parsed alert and `prompts/method.md` always applies. Then either
+`prompts/contract.md` for an investigation — whose shape `report.py` enforces, so editing one means editing
+the other — or `prompts/prose.md` for a follow-up. The runbooks sit alongside in `knowledge/*.md`.
 
-All of it is read fresh each run, so edits need no restart.
+Read fresh each run, so edits need no restart.
 """
 
 from __future__ import annotations
@@ -22,8 +20,7 @@ PROMPTS = KNOWLEDGE / "prompts"
 def _text(name: str) -> str:
     path = PROMPTS / name
     if not path.is_file():
-        # An empty system prompt would still run, and would quietly produce a
-        # different bot. Better to fail where the cause is obvious.
+        # An empty system prompt runs, and quietly produces a different bot.
         raise FileNotFoundError(f"{path} is missing — run from the directory holding knowledge/")
     return path.read_text(encoding="utf-8")
 
@@ -51,8 +48,8 @@ def investigation(alert: Alert, unavailable: dict[str, str] | None = None) -> st
         minutes=alert.minutes,
     )
     if unavailable:
-        # Say it once, up front. Otherwise the agent discovers each outage by
-        # calling into it, and may read a silence as an absence of trouble.
+        # Once, up front: otherwise the agent finds each outage by calling
+        # into it, and may read silence as an absence of trouble.
         lines = "\n".join(f"  {tools}: {why}" for tools, why in unavailable.items())
         prompt += (
             "\n\nUNAVAILABLE THIS RUN — these tools will fail if you call them:\n"
@@ -67,8 +64,7 @@ def investigation(alert: Alert, unavailable: dict[str, str] | None = None) -> st
 def followup(question: str, transcript: list[dict]) -> str:
     """Build the follow-up prompt.
 
-    The thread already holds what a follow-up follows up to: the alert that started it and the diagnosis
-    being questioned.
+    The thread already holds what it follows up to: the alert, and the diagnosis being questioned.
     """
     thread = "\n".join(f"{m['user']}: {m['text']}" for m in transcript)
     return f"THREAD SO FAR:\n{thread}\n\nAnswer the follow-up. Q: {question}"

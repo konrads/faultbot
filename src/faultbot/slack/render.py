@@ -144,9 +144,7 @@ def _finding(position: int, finding: Finding, commits: dict[str, str]) -> list[d
     if finding.sources:
         provenance.append("*from:* " + _listed(finding.sources[:MAX_SOURCES], len(finding.sources), ", "))
     if finding.next_checks:
-        provenance.append(
-            "*next:* " + _listed(finding.next_checks[:MAX_NEXT_CHECKS], len(finding.next_checks), " · ")
-        )
+        provenance.append("*next:* " + _listed(finding.next_checks[:MAX_NEXT_CHECKS], len(finding.next_checks), " · "))
     if provenance:
         blocks.append(_context(_clip("\n".join(provenance), MAX_SECTION)))
     return blocks

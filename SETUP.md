@@ -99,7 +99,7 @@ faultbot
 Everything else has a default — see the environment table in
 [README.md](README.md#environment).
 
-Run it from the repository root: `services.toml` and `knowledge/` are read
+Run it from the repository root: `services.toml` and `ai-prompts/` are read
 from the working directory, and a missing prompt file stops startup.
 
 Startup logs `connected as U…` once the socket is up.

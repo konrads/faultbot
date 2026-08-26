@@ -28,12 +28,6 @@ METRICS = {name: spec["job"] for s in ALL for name, spec in s.METRICS.items()}
 SOURCETYPES = sorted({sourcetype for s in ALL for sourcetype in s.ROUTINE})
 
 
-def _window(scenario: ModuleType, service: str) -> tuple[datetime, datetime]:
-    """When `service` is broken in `scenario`. Anything unlisted breaks with the alert."""
-    start = scenario.BROKE_AT.get(service, scenario.ALERT)
-    return start, start + scenario.BROKEN_FOR
-
-
 def value_at(metric: str, when: datetime) -> float:
     """The metric's value, broken if some scenario has it broken at `when`."""
     healthy = None
@@ -47,6 +41,15 @@ def value_at(metric: str, when: datetime) -> float:
         if start <= when <= end:
             return float(spec["values"][1])
     return 0.0 if healthy is None else float(healthy)
+
+
+def since_onset(sourcetype: str, when: datetime) -> int:
+    """Seconds this sourcetype's service has been broken, 0 before it turns.
+
+    Lag has to grow: a figure drawn at random contradicts the next line, and the agent reads them together.
+    """
+    starts = [_window(s, sourcetype.removeprefix("k8s:"))[0] for s in ALL if sourcetype in s.ROUTINE]
+    return max([int((when - start).total_seconds()) for start in starts if when >= start] or [0])
 
 
 def templates(sourcetype: str, when: datetime) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
@@ -65,3 +68,9 @@ def templates(sourcetype: str, when: datetime) -> tuple[list[tuple[str, str]], l
         if start <= when <= end:
             novel += scenario.NOVEL.get(sourcetype, [])
     return routine, novel
+
+
+def _window(scenario: ModuleType, service: str) -> tuple[datetime, datetime]:
+    """When `service` is broken in `scenario`. Anything unlisted breaks with the alert."""
+    start = scenario.BROKE_AT.get(service, scenario.ALERT)
+    return start, start + scenario.BROKEN_FOR

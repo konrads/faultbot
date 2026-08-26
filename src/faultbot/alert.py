@@ -53,6 +53,15 @@ class Alert:
         return int(self.lookback.total_seconds() // 60)
 
 
+def parse(text: str, posted: datetime) -> Alert:
+    return Alert(raw=text.strip(), service=services.mentioned(text), at=_timestamp(text, posted))
+
+
+def posted_at(slack_ts: str) -> datetime:
+    """Slack message ids are epoch seconds; the fallback alert time."""
+    return datetime.fromtimestamp(float(slack_ts), UTC)
+
+
 def _timestamp(text: str, posted: datetime) -> datetime:
     """A timestamp from the alert text, or when it was posted.
 
@@ -75,12 +84,3 @@ def _timestamp(text: str, posted: datetime) -> datetime:
         except ValueError:
             continue
     return posted
-
-
-def parse(text: str, posted: datetime) -> Alert:
-    return Alert(raw=text.strip(), service=services.mentioned(text), at=_timestamp(text, posted))
-
-
-def posted_at(slack_ts: str) -> datetime:
-    """Slack message ids are epoch seconds; the fallback alert time."""
-    return datetime.fromtimestamp(float(slack_ts), UTC)

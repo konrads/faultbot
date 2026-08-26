@@ -1,6 +1,6 @@
 """The shape of a diagnosis, and the checks that make its numbers mean things.
 
-`knowledge/prompts/contract.md` asks for this shape; this enforces it. Change one and the other follows.
+`ai-prompts/investigation.md` asks for this shape; this enforces it. Change one and the other follows.
 
 The model's confidence is not trusted. Every number is capped by what it actually did: a hypothesis resting
 on nothing is speculation whatever it claims, and one that never read code has established no cause. Code refs
@@ -22,11 +22,11 @@ from ..services import Deployment, commit_link, repo_name, source_link
 
 log = logging.getLogger(__name__)
 
-# How much of each field survives. One decision, here; render shows what it is given.
+# Only the finding count is decided here: it feeds the ranking below, not just the display.
+# The per-field caps are render's, since how many entries fit on one line is a Slack question.
 MAX_FINDINGS = 4
-MAX_NEXT_CHECKS = 2
-MAX_SOURCES = 6
-MAX_CODE_REFS = 5
+# Bounds one untrusted list, so `_verified` never stats an unbounded number of paths.
+MAX_LIST = 100
 CERTAIN = 0.95  # never higher, whatever the model says
 NO_CAUSE = 0.84  # ceiling without code read at the deployed revision
 SPECULATION = 0.34  # ceiling with nothing to rest on
@@ -56,7 +56,51 @@ class Report:
     prose: str = ""  # set instead of findings when the reply was not JSON
 
 
-def _strings(value: object, limit: int | None = None) -> list[str]:
+def parse(text: str, cwd: Path | None = None, deployed: dict[str, Deployment] | None = None) -> Report:
+    deployed = deployed or {}
+    raw = _FENCE.sub("", text).strip()
+    try:
+        # JSONDecodeError is a ValueError, as is a reply with no braces to slice.
+        body = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
+        if not isinstance(body, dict):
+            raise ValueError("top level was not an object")
+    except ValueError:
+        log.warning("reply was not JSON; falling back to prose")
+        return Report(summary="", prose=text, commits=_commits(deployed))
+
+    findings = []
+    for item in body.get("findings", []) or []:
+        if not isinstance(item, dict):
+            continue
+        sources = _strings(item.get("sources"))
+        refs = _verified(_strings(item.get("code_refs")), cwd)
+        try:
+            claimed = float(item.get("confidence") or 0.0)
+        except (TypeError, ValueError):
+            claimed = 0.0
+        findings.append(
+            Finding(
+                hypothesis=str(item.get("hypothesis", "?")),
+                confidence=_capped(claimed, sources, refs),
+                reasoning=str(item.get("reasoning", "")),
+                sources=sources,
+                code_refs=refs,
+                next_checks=_strings(item.get("next_checks")),
+                links=_links(refs, deployed),
+            )
+        )
+
+    # Rank, then trim: the caps reorder findings, so trimming the model's own
+    # order would sometimes discard the strongest.
+    findings.sort(key=lambda f: -f.confidence)
+    return Report(
+        summary=str(body.get("summary", "")),
+        findings=findings[:MAX_FINDINGS],
+        commits=_commits(deployed),
+    )
+
+
+def _strings(value: object) -> list[str]:
     """The strings in what should have been a list of them, and nothing else.
 
     The reply is model output, so every field is a suggestion rather than a guarantee: a bare string here
@@ -64,8 +108,7 @@ def _strings(value: object, limit: int | None = None) -> list[str]:
     """
     if not isinstance(value, list):
         return []
-    out = [v for v in value if isinstance(v, str)]
-    return out[:limit] if limit else out
+    return [v for v in value if isinstance(v, str)][:MAX_LIST]
 
 
 def _verified(refs: list[str], cwd: Path | None) -> list[str]:
@@ -136,46 +179,3 @@ def _commits(deployed: dict[str, Deployment]) -> dict[str, str]:
             out[record.commit[:7]] = url
             out[record.commit[:12]] = url
     return out
-
-
-def parse(text: str, cwd: Path | None = None, deployed: dict[str, Deployment] | None = None) -> Report:
-    raw = _FENCE.sub("", text).strip()
-    try:
-        body = json.loads(raw[raw.index("{") : raw.rindex("}") + 1])
-    except (ValueError, json.JSONDecodeError):
-        log.warning("reply was not JSON; falling back to prose")
-        return Report(summary="", prose=text, commits=_commits(deployed or {}))
-
-    if not isinstance(body, dict):
-        return Report(summary="", prose=text, commits=_commits(deployed or {}))
-
-    findings = []
-    for item in body.get("findings", []) or []:
-        if not isinstance(item, dict):
-            continue
-        sources = _strings(item.get("sources"), MAX_SOURCES)
-        refs = _verified(_strings(item.get("code_refs"), MAX_CODE_REFS), cwd)
-        try:
-            claimed = float(item.get("confidence") or 0.0)
-        except (TypeError, ValueError):
-            claimed = 0.0
-        findings.append(
-            Finding(
-                hypothesis=str(item.get("hypothesis", "?")),
-                confidence=_capped(claimed, sources, refs),
-                reasoning=str(item.get("reasoning", "")),
-                sources=sources,
-                code_refs=refs,
-                next_checks=_strings(item.get("next_checks"), MAX_NEXT_CHECKS),
-                links=_links(refs, deployed or {}),
-            )
-        )
-
-    # Rank, then trim: the caps reorder findings, so trimming the model's own
-    # order would sometimes discard the strongest.
-    findings.sort(key=lambda f: -f.confidence)
-    return Report(
-        summary=str(body.get("summary", "")),
-        findings=findings[:MAX_FINDINGS],
-        commits=_commits(deployed or {}),
-    )

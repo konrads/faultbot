@@ -1,6 +1,6 @@
 """The observability tools, and the in-process MCP server holding them.
 
-Tool descriptions carry the guidance, not the system prompt — they are what the agent reads when deciding
+Tool descriptions carry the guidance, not the briefing — they are what the agent reads when deciding
 what to call and how.
 """
 
@@ -23,15 +23,6 @@ log = logging.getLogger(__name__)
 
 # What every tool handler looks like: arguments in, an MCP result out.
 Handler = Callable[[dict], Awaitable[dict]]
-
-
-def _result(text: str) -> dict:
-    return {"content": [{"type": "text", "text": text}], "isError": False}
-
-
-def _error(text: str) -> dict:
-    """A result the agent must read as UNKNOWN rather than as an answer."""
-    return {"content": [{"type": "text", "text": text}], "isError": True}
 
 
 def _reports_failure(handler: Handler) -> Handler:
@@ -64,27 +55,6 @@ DEFAULT_MINUTES = int(alert.LOOKBACK.total_seconds() // 60)
 # Deploys reach further back than logs or metrics: a release hours before the
 # symptom is still the likeliest cause, and the history is cheap to read.
 DEFAULT_DEPLOY_MINUTES = 24 * 60
-
-
-def _window(args: dict, default: int = DEFAULT_MINUTES) -> timedelta:
-    return timedelta(minutes=args.get("minutes", default))
-
-
-def _hours(window: timedelta) -> str:
-    """A window as someone would say it, rather than in minutes."""
-    minutes = int(window.total_seconds() // 60)
-    return f"{minutes}m" if minutes < 120 else f"{minutes // 60}h"
-
-
-def _when(value: str) -> datetime:
-    return datetime.fromisoformat(value)
-
-
-def _service(name: str) -> Service:
-    """Resolve a service, or raise with the list of names that do exist."""
-    if name not in SERVICES:
-        raise KeyError(f"unknown service {name!r}. Known: {sorted(SERVICES)}")
-    return SERVICES[name]
 
 
 @tool(
@@ -305,3 +275,33 @@ mcp_server = create_sdk_mcp_server(MCP_NAME, tools=TOOLS)
 # What `allowed_tools` has to name for these to be callable. Derived from the
 # same MCP_NAME the server is registered under, so the two cannot drift.
 TOOL_NAMES = [f"mcp__{MCP_NAME}__{t.name}" for t in TOOLS]
+
+
+def _result(text: str) -> dict:
+    return {"content": [{"type": "text", "text": text}], "isError": False}
+
+
+def _error(text: str) -> dict:
+    """A result the agent must read as UNKNOWN rather than as an answer."""
+    return {"content": [{"type": "text", "text": text}], "isError": True}
+
+
+def _window(args: dict, default: int = DEFAULT_MINUTES) -> timedelta:
+    return timedelta(minutes=args.get("minutes", default))
+
+
+def _hours(window: timedelta) -> str:
+    """A window as someone would say it, rather than in minutes."""
+    minutes = int(window.total_seconds() // 60)
+    return f"{minutes}m" if minutes < 120 else f"{minutes // 60}h"
+
+
+def _when(value: str) -> datetime:
+    return datetime.fromisoformat(value)
+
+
+def _service(name: str) -> Service:
+    """Resolve a service, or raise with the list of names that do exist."""
+    if name not in SERVICES:
+        raise KeyError(f"unknown service {name!r}. Known: {sorted(SERVICES)}")
+    return SERVICES[name]

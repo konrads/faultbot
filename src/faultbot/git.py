@@ -35,30 +35,6 @@ MANIFEST = "FAULTBOT-SOURCES.md"
 _MIRROR_LOCKS: dict[str, asyncio.Lock] = {}
 
 
-async def _git(cwd: Path | None, *args: str) -> tuple[int, str]:
-    process = await asyncio.create_subprocess_exec(
-        "git",
-        *(["-C", str(cwd)] if cwd else []),
-        *args,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    out, _ = await process.communicate()
-    # communicate() waits, so returncode is set; -1 not 0 if it somehow is not,
-    # because an unknown outcome must never read as success.
-    code = process.returncode if process.returncode is not None else -1
-    return code, out.decode("utf-8", "replace")
-
-
-def _mirror_name(url: str) -> str:
-    """Where a repo is mirrored on disk, unique to the whole url.
-
-    `acme/api` and `other/api` would otherwise share a mirror, and the second checkout would find the
-    directory there and silently stage the first one's code. Nobody sees a mirror path, so a digest is free.
-    """
-    return f"{repo_name(url)}-{hashlib.sha1(url.encode()).hexdigest()[:8]}"
-
-
 async def clone_mirror(url: str) -> Path:
     """A bare clone of `url`, created on first use and refreshed after."""
     path = MIRRORS / _mirror_name(url)
@@ -175,6 +151,30 @@ async def release(dirname: str) -> None:
     for mirror in mirrors:
         if mirror:
             await _git(mirror, "worktree", "prune")
+
+
+async def _git(cwd: Path | None, *args: str) -> tuple[int, str]:
+    process = await asyncio.create_subprocess_exec(
+        "git",
+        *(["-C", str(cwd)] if cwd else []),
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    out, _ = await process.communicate()
+    # communicate() waits, so returncode is set; -1 not 0 if it somehow is not,
+    # because an unknown outcome must never read as success.
+    code = process.returncode if process.returncode is not None else -1
+    return code, out.decode("utf-8", "replace")
+
+
+def _mirror_name(url: str) -> str:
+    """Where a repo is mirrored on disk, unique to the whole url.
+
+    `acme/api` and `other/api` would otherwise share a mirror, and the second checkout would find the
+    directory there and silently stage the first one's code. Nobody sees a mirror path, so a digest is free.
+    """
+    return f"{repo_name(url)}-{hashlib.sha1(url.encode()).hexdigest()[:8]}"
 
 
 def _owner(pointer: str) -> Path | None:

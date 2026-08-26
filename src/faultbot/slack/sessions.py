@@ -56,6 +56,11 @@ class Session:
 
 SESSIONS: dict[tuple[str, str], Session] = {}
 
+# One per thread, so that two runs starting together stage the tree once. Without it both reach
+# `git.checkout` with the same dirname, where the second finds every worktree already there, stages
+# nothing, and raises — failing a follow-up on a thread whose tree is fine.
+_STAGING: dict[tuple[str, str], asyncio.Lock] = {}
+
 
 async def for_thread(channel: str, thread_ts: str, alert: Alert) -> Session:
     """The thread's source tree, staged now if missing.
@@ -64,19 +69,22 @@ async def for_thread(channel: str, thread_ts: str, alert: Alert) -> Session:
     service boundary.
     """
     key = (channel, thread_ts)
-    session = SESSIONS.get(key)
-    if session and session.cwd and session.cwd.exists():
-        session.used = time.monotonic()
+    if session := _staged(key):
         return session
 
-    # What was running when it broke, not what is now — which may be a
-    # rollback made after the alert.
-    deployed = await deployments.at(alert.at)
-    dirname = f"{channel}-{thread_ts.replace('.', '')}"
-    cwd = await git.checkout(services.repos(alert.service, deployed), dirname)
-    session = Session(dirname=dirname, cwd=cwd, deployed=deployed)
-    SESSIONS[key] = session
-    return session
+    async with _STAGING.setdefault(key, asyncio.Lock()):
+        # Checked again: whoever held the lock was most likely staging this very tree.
+        if session := _staged(key):
+            return session
+
+        # What was running when it broke, not what is now — which may be a
+        # rollback made after the alert.
+        deployed = await deployments.at(alert.at)
+        dirname = f"{channel}-{thread_ts.replace('.', '')}"
+        cwd = await git.checkout(services.repos(alert.service, deployed), dirname)
+        session = Session(dirname=dirname, cwd=cwd, deployed=deployed)
+        SESSIONS[key] = session
+        return session
 
 
 async def reap() -> None:
@@ -91,7 +99,20 @@ async def reap() -> None:
             if session.busy or session.used > cutoff:
                 continue  # never pull a tree out from under a run
             SESSIONS.pop(key, None)
+            # Only when idle: a held lock means a run is staging this key right now, and dropping
+            # the lock it waits on would let the next caller stage the same tree alongside it.
+            if (lock := _STAGING.get(key)) and not lock.locked():
+                del _STAGING[key]
             try:
                 await git.release(session.dirname)
             except Exception:
                 log.warning("could not release %s", session.dirname, exc_info=True)
+
+
+def _staged(key: tuple[str, str]) -> Session | None:
+    """The thread's session, if it still has a tree on disk."""
+    session = SESSIONS.get(key)
+    if session and session.cwd and session.cwd.exists():
+        session.used = time.monotonic()
+        return session
+    return None

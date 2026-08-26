@@ -68,11 +68,44 @@ PASSTHROUGH = (
 )
 
 
+CRUMB_WIDTH = 70
+
+
+# Called with one crumb per tool call. `slack.progress.Progress.update` is what gets passed.
+ProgressFn = Callable[[str], Awaitable[None]]
+
+
+class Answer(NamedTuple):
+    """What one run produced. `ok` false means `text` is why it failed, not what it found."""
+
+    ok: bool
+    text: str
+
+
+async def investigate(
+    alert: Alert,
+    *,
+    cwd: Path | None = None,
+    progress: ProgressFn | None = None,
+    unavailable_tools: dict[str, str] | None = None,
+) -> Answer:
+    """Diagnose an alert. The reply is JSON, checked by `report.parse`."""
+    return await _run(prompts.investigation(alert, unavailable_tools), cwd=cwd, progress=progress)
+
+
+async def follow_up(
+    question: str,
+    transcript: list[dict],
+    *,
+    cwd: Path | None = None,
+    progress: ProgressFn | None = None,
+) -> Answer:
+    """Answer a question about an investigation already done. The reply is prose."""
+    return await _run(prompts.followup(question, transcript), cwd=cwd, progress=progress)
+
+
 def _env() -> dict[str, str]:
     return {name: os.environ[name] for name in PASSTHROUGH if name in os.environ}
-
-
-CRUMB_WIDTH = 70
 
 
 def _crumb(block: ToolUseBlock) -> str:
@@ -90,50 +123,16 @@ def _crumb(block: ToolUseBlock) -> str:
     return f"{name.lower()}: {said[:CRUMB_WIDTH]}" if said else name.lower()
 
 
-# Called with one crumb per tool call. `slack.app.Progress` implements it.
-ProgressFn = Callable[[str], Awaitable[None]]
-
-
-class Answer(NamedTuple):
-    """What one run produced. `ok` false means `text` is why it failed, not what it found."""
-
-    ok: bool
-    text: str
-
-
-async def investigate(
-    alert: Alert,
-    *,
-    cwd: Path | None = None,
-    progress: ProgressFn | None = None,
-    unavailable: dict[str, str] | None = None,
-) -> Answer:
-    """Diagnose an alert. The reply is JSON, checked by `report.parse`."""
-    return await _run(prompts.investigation(alert, unavailable), investigating=True, cwd=cwd, progress=progress)
-
-
-async def follow_up(
-    question: str,
-    transcript: list[dict],
-    *,
-    cwd: Path | None = None,
-    progress: ProgressFn | None = None,
-) -> Answer:
-    """Answer a question about an investigation already done. The reply is prose."""
-    return await _run(prompts.followup(question, transcript), investigating=False, cwd=cwd, progress=progress)
-
-
 async def _run(
-    prompt: str,
+    prompt: prompts.Prompt,
     *,
-    investigating: bool,
     cwd: Path | None,
     progress: ProgressFn | None,
 ) -> Answer:
     """Run one query to completion. `progress` takes a crumb per tool call; failures in it are never fatal."""
     options = ClaudeAgentOptions(
         model=MODEL,
-        system_prompt=prompts.system(investigating=investigating),
+        system_prompt=prompt.briefing,
         max_turns=MAX_TURNS,
         cwd=str(cwd) if cwd else None,
         allowed_tools=TOOLS,
@@ -148,7 +147,7 @@ async def _run(
 
     texts: list[str] = []
     try:
-        async for msg in query(prompt=prompt, options=options):
+        async for msg in query(prompt=prompt.ask, options=options):
             if isinstance(msg, AssistantMessage):
                 for block in msg.content:
                     if isinstance(block, TextBlock) and block.text.strip():

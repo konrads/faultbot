@@ -2,7 +2,7 @@
 
 Pure functions: values in, a `Message` out. Not just a string table — it decides Block Kit structure, sets
 code identifiers apart, resolves links, and splits prose small enough that Slack does not collapse it.
-Grouped by which flow says it.
+Public functions first, one per thing the bot says; the helpers they share follow.
 """
 
 from __future__ import annotations
@@ -32,8 +32,10 @@ MAX_SECTION = 2900  # one section's text
 VISIBLE = 300
 MAX_REASONING = 600
 
-
-# ---------------------------------------------------------- investigation
+# What fits on one context line. Longer lists are cut here, with a note saying so.
+MAX_CODE_REFS = 5
+MAX_SOURCES = 6
+MAX_NEXT_CHECKS = 2
 
 
 def investigating() -> Message:
@@ -71,63 +73,13 @@ def diagnosis(report: Report, unavailable: dict[str, str] | None = None) -> Mess
     return Message(_fit(report.summary or "diagnosis ready"), blocks)
 
 
-def _mrkdwn(text: str) -> dict:
-    return {"type": "mrkdwn", "text": text}
-
-
-def _section(text: str) -> dict:
-    return {"type": "section", "text": _mrkdwn(_clip(text, MAX_SECTION))}
-
-
-def _finding(position: int, finding: Finding, commits: dict[str, str]) -> list[dict]:
-    """One ranked hypothesis: the claim, its reasoning, then where it came from."""
-    blocks = [_section(f"*{position}. {finding.hypothesis}*\n`{_bar(finding.confidence)}` *{finding.confidence:.0%}*")]
-    blocks += [_section(chunk) for chunk in _chunks(_rich(_clip(finding.reasoning, MAX_REASONING), commits))]
-    if finding.code_refs:
-        blocks.append(_context("*code:* " + ", ".join(_code_link(finding, ref) for ref in finding.code_refs)))
-
-    provenance = []
-    if finding.sources:
-        provenance.append("*from:* " + ", ".join(finding.sources))
-    if finding.next_checks:
-        provenance.append("*next:* " + " · ".join(finding.next_checks))
-    if provenance:
-        blocks.append(_context(_clip("\n".join(provenance), MAX_SECTION)))
-    return blocks
-
-
-def _context(text: str) -> dict:
-    return {"type": "context", "elements": [_mrkdwn(text)]}
-
-
-def _code_link(finding: Finding, ref: str) -> str:
-    """`path:line` as a link into the repo where the service has a web url."""
-    url = finding.links.get(ref, "")
-    return f"<{url}|`{ref}`>" if url else f"`{ref}`"
-
-
-# ------------------------------------------------------------- follow-up
-
-
 def thinking() -> Message:
     return _working("is thinking…", icon=":thought_balloon:")
-
-
-def _working(what: str, icon: str = ":mag:") -> Message:
-    """An in-flight message, as a context block.
-
-    Context is Slack's smallest, greyest text: a stronger "not the answer yet" than italics alone.
-    """
-    text = f"{icon} {NAME} {what}"
-    return Message(text, [_context(f"{icon} _{NAME}_ {what}")])
 
 
 def answer(text: str) -> Message:
     """A follow-up answers a question, so it carries no banner and no blocks."""
     return Message(_fit(text))
-
-
-# ---------------------------------------------------------------- shared
 
 
 def unparsed(known: list[str]) -> Message:
@@ -167,6 +119,62 @@ _MARKUP = re.compile(
 
 # Already formatted by the model; rewriting inside either would corrupt it.
 _FORMATTED = re.compile(r"`[^`]*`|<[^>]*>")
+
+
+SEGMENTS = 10
+
+
+def _mrkdwn(text: str) -> dict:
+    return {"type": "mrkdwn", "text": text}
+
+
+def _section(text: str) -> dict:
+    return {"type": "section", "text": _mrkdwn(_clip(text, MAX_SECTION))}
+
+
+def _finding(position: int, finding: Finding, commits: dict[str, str]) -> list[dict]:
+    """One ranked hypothesis: the claim, its reasoning, then where it came from."""
+    blocks = [_section(f"*{position}. {finding.hypothesis}*\n`{_bar(finding.confidence)}` *{finding.confidence:.0%}*")]
+    blocks += [_section(chunk) for chunk in _chunks(_rich(_clip(finding.reasoning, MAX_REASONING), commits))]
+    if finding.code_refs:
+        links = [_code_link(finding, ref) for ref in finding.code_refs[:MAX_CODE_REFS]]
+        blocks.append(_context("*code:* " + _listed(links, len(finding.code_refs), ", ")))
+
+    provenance = []
+    if finding.sources:
+        provenance.append("*from:* " + _listed(finding.sources[:MAX_SOURCES], len(finding.sources), ", "))
+    if finding.next_checks:
+        provenance.append(
+            "*next:* " + _listed(finding.next_checks[:MAX_NEXT_CHECKS], len(finding.next_checks), " · ")
+        )
+    if provenance:
+        blocks.append(_context(_clip("\n".join(provenance), MAX_SECTION)))
+    return blocks
+
+
+def _context(text: str) -> dict:
+    return {"type": "context", "elements": [_mrkdwn(text)]}
+
+
+def _listed(shown: list[str], total: int, join: str) -> str:
+    """The entries that fit, joined, with a count of those that did not."""
+    extra = total - len(shown)
+    return join.join(shown) + (f" +{extra} more" if extra > 0 else "")
+
+
+def _code_link(finding: Finding, ref: str) -> str:
+    """`path:line` as a link into the repo where the service has a web url."""
+    url = finding.links.get(ref, "")
+    return f"<{url}|`{ref}`>" if url else f"`{ref}`"
+
+
+def _working(what: str, icon: str = ":mag:") -> Message:
+    """An in-flight message, as a context block.
+
+    Context is Slack's smallest, greyest text: a stronger "not the answer yet" than italics alone.
+    """
+    text = f"{icon} {NAME} {what}"
+    return Message(text, [_context(f"{icon} _{NAME}_ {what}")])
 
 
 def _rich(text: str, commits: dict[str, str]) -> str:
@@ -216,9 +224,6 @@ def _clip(text: str, limit: int) -> str:
 def _fit(text: str) -> str:
     """A refused message is worse than a shortened one: the thread would sit on "investigating"."""
     return _clip(text, MAX_MESSAGE)
-
-
-SEGMENTS = 10
 
 
 def _bar(confidence: float) -> str:

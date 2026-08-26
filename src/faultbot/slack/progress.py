@@ -28,7 +28,8 @@ class Progress:
         # survive garbage collection.
         self._task: asyncio.Task | None = None
 
-    async def __call__(self, crumb: str) -> None:
+    async def update(self, crumb: str) -> None:
+        """Show `crumb`, once the pacing allows. Pass `self.update` where a `ProgressFn` is wanted."""
         self._pending = crumb
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._flush())

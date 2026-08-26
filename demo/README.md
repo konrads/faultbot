@@ -132,7 +132,7 @@ among the log lines. Splunk needs `-k` for the self-signed certificate, and
 as a space.
 
 Then the bot, in its own terminal and still from the repository root —
-`services.toml` and `knowledge/` are read from the working directory:
+`services.toml` and `ai-prompts/` are read from the working directory:
 
 ```bash
 source .venv/bin/activate

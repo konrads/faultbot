@@ -90,25 +90,6 @@ def refuses(tool: str, command: str, paths: tuple[str, ...] = (), root: Path | N
     return ""
 
 
-def _refuses_command(command: str) -> str:
-    """The same question, for one command with no separators left in it."""
-    if not command:
-        return ""
-    if command.startswith("git "):
-        # Anywhere in the line, not the first bare word: options carry values,
-        # so `git -C <dir> diff` would be judged on the directory.
-        words = command.split()[1:]
-        if any(w in GIT_OK for w in words):
-            return ""
-        named = next((w for w in words if not w.startswith("-")), "")
-        return f"git {named} is not a read-only subcommand"
-    if MUTATING.search(command):
-        return f"mutating or network command: {command[:120]}"
-    if not READONLY.match(command):
-        return f"not on the read-only allowlist: {command[:120]}"
-    return ""
-
-
 def hooks(root: Path | None) -> dict[HookEvent, list[HookMatcher]]:
     """PreToolUse hooks for one run, holding that run's source tree.
 
@@ -137,3 +118,22 @@ def hooks(root: Path | None) -> dict[HookEvent, list[HookMatcher]]:
         }
 
     return {"PreToolUse": [HookMatcher(hooks=[hook])]}
+
+
+def _refuses_command(command: str) -> str:
+    """The same question, for one command with no separators left in it."""
+    if not command:
+        return ""
+    if command.startswith("git "):
+        # Anywhere in the line, not the first bare word: options carry values,
+        # so `git -C <dir> diff` would be judged on the directory.
+        words = command.split()[1:]
+        if any(w in GIT_OK for w in words):
+            return ""
+        named = next((w for w in words if not w.startswith("-")), "")
+        return f"git {named} is not a read-only subcommand"
+    if MUTATING.search(command):
+        return f"mutating or network command: {command[:120]}"
+    if not READONLY.match(command):
+        return f"not on the read-only allowlist: {command[:120]}"
+    return ""

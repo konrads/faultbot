@@ -185,19 +185,6 @@ async def search(spl: str, earliest: datetime, latest: datetime) -> list[dict]:
     return rows
 
 
-def _messages(rows: list[dict], field: str = "message") -> list[tuple[datetime | None, str]]:
-    out = []
-    for r in rows:
-        msg = r.get(field) or r.get("_raw") or ""
-        ts = None
-        if r.get("_time"):
-            with contextlib.suppress(ValueError):
-                ts = datetime.fromisoformat(r["_time"])
-        if msg:
-            out.append((ts, msg))
-    return out
-
-
 async def signatures(service: Service, at: datetime, lookback: timedelta) -> list[Signature]:
     """Cluster the window's log lines and score each against its baselines.
 
@@ -242,3 +229,16 @@ async def signatures(service: Service, at: datetime, lookback: timedelta) -> lis
         for s, n in counts.items()
     ]
     return sorted(out, key=lambda x: (-x.score, -x.count))
+
+
+def _messages(rows: list[dict], field: str = "message") -> list[tuple[datetime | None, str]]:
+    out = []
+    for r in rows:
+        msg = r.get(field) or r.get("_raw") or ""
+        ts = None
+        if r.get("_time"):
+            with contextlib.suppress(ValueError):
+                ts = datetime.fromisoformat(r["_time"])
+        if msg:
+            out.append((ts, msg))
+    return out

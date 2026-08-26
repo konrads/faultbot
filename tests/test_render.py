@@ -2,7 +2,7 @@
 
 import json
 
-from faultbot.claude.report import parse
+from faultbot.claude.report import Finding, parse
 from faultbot.slack import render
 
 
@@ -53,3 +53,24 @@ def test_a_diagnosis_names_what_it_could_not_check():
     report = parse(json.dumps({"summary": "s", "findings": []}))
     message = render.diagnosis(report, {"logs": "unreachable"})
     assert any("ran without: logs" in str(block) for block in message.blocks)
+
+
+def _provenance(finding) -> str:
+    """The context line carrying sources and next checks."""
+    blocks = render._finding(1, finding, {})
+    return blocks[-1]["elements"][0]["text"]
+
+
+def test_a_list_that_fits_is_shown_whole():
+    finding = Finding("h", 0.9, "r", sources=[f"s{i}" for i in range(render.MAX_SOURCES)])
+    line = _provenance(finding)
+    assert "more" not in line
+    assert line.endswith(f"s{render.MAX_SOURCES - 1}")
+
+
+def test_a_longer_list_is_cut_and_says_how_many_it_dropped():
+    """Silent truncation reads as an absence of evidence, so the count is part of the answer."""
+    finding = Finding("h", 0.9, "r", sources=[f"s{i}" for i in range(render.MAX_SOURCES + 2)])
+    line = _provenance(finding)
+    assert line.endswith("+2 more")
+    assert f"s{render.MAX_SOURCES}" not in line

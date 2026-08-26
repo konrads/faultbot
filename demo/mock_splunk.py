@@ -59,9 +59,9 @@ def rows(sourcetype: str, earliest: datetime, latest: datetime) -> list[dict]:
         pool = routine + novel * 3
         for _ in range(PER_MINUTE):
             level, template = random.choice(pool)
-            # Slots follow seconds at the chain's slot rate, so a line quoting
-            # both does not contradict itself.
-            lag = random.randint(20, 60)
+            # Lag grows with the incident and slots follow it at the chain's
+            # slot rate, so no two lines contradict each other.
+            lag = scenarios.since_onset(sourcetype, at)
             out.append(
                 {
                     "_time": at.isoformat(),

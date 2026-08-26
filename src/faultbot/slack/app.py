@@ -73,7 +73,7 @@ async def investigate(channel: str, alert_ts: str, text: str) -> None:
         return await _replace(channel, ts, render.unparsed(list(services.SERVICES)))
 
     progress = Progress(app.client, channel, ts)
-    await progress(f"{alert.service}, window {alert.window[0]:%H:%M}-{alert.window[1]:%H:%M}Z")
+    await progress.update(f"{alert.service}, window {alert.window[0]:%H:%M}-{alert.window[1]:%H:%M}Z")
 
     session = await sessions.for_thread(channel, alert_ts, alert)
     missing = await _announce_missing(progress)
@@ -82,7 +82,7 @@ async def investigate(channel: str, alert_ts: str, text: str) -> None:
         channel,
         ts,
         session,
-        claude.investigate(alert, cwd=session.cwd, progress=progress, unavailable=missing),
+        claude.investigate(alert, cwd=session.cwd, progress=progress.update, unavailable_tools=missing),
         _diagnosis_of(session, missing),
     )
 
@@ -107,10 +107,32 @@ async def followup(channel: str, thread_ts: str, question: str) -> None:
             question.replace(f"<@{ME}>", "").strip(),
             transcript,
             cwd=session.cwd,
-            progress=Progress(app.client, channel, ts),
+            progress=Progress(app.client, channel, ts).update,
         ),
         render.answer,
     )
+
+
+async def main() -> None:
+    global ME, MY_BOT_ID
+    logging.basicConfig(level=logging.INFO)
+    me = await app.client.auth_test()
+    ME, MY_BOT_ID = me["user_id"], me.get("bot_id")
+    log.info("connected as %s (%s)", ME, MY_BOT_ID)
+    _spawn(sessions.reap())
+    handler = AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
+    await handler.start_async()
+
+
+def run() -> None:
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        log.info("stopped")
+
+
+if __name__ == "__main__":
+    run()
 
 
 async def _run(
@@ -155,11 +177,8 @@ async def _announce_missing(progress: Progress) -> dict[str, str]:
     missing = await tools.unavailable()
     if missing:
         log.warning("investigating without %s", ", ".join(missing))
-        await progress(f"without {', '.join(missing)}")
+        await progress.update(f"without {', '.join(missing)}")
     return missing
-
-
-# ------------------------------------------------------------- slack calls
 
 
 def _spawn(coro: Coroutine) -> None:
@@ -196,28 +215,3 @@ async def _transcript(channel: str, thread_ts: str) -> list[dict]:
     """The whole thread, so a terse @mention still carries its context."""
     res = await app.client.conversations_replies(channel=channel, ts=thread_ts, limit=200)
     return [{"user": m.get("user", ""), "text": m.get("text", "")} for m in res["messages"]]
-
-
-# ---------------------------------------------------------------- lifecycle
-
-
-async def main() -> None:
-    global ME, MY_BOT_ID
-    logging.basicConfig(level=logging.INFO)
-    me = await app.client.auth_test()
-    ME, MY_BOT_ID = me["user_id"], me.get("bot_id")
-    log.info("connected as %s (%s)", ME, MY_BOT_ID)
-    _spawn(sessions.reap())
-    handler = AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
-    await handler.start_async()
-
-
-def run() -> None:
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        log.info("stopped")
-
-
-if __name__ == "__main__":
-    run()

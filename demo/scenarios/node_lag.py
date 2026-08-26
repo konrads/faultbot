@@ -58,7 +58,7 @@ ROUTINE = {
 NOVEL = {
     "k8s:solana-node": [
         ("WARN", "slot {n} applied {lag}s behind tip"),
-        ("ERROR", "catching up: {slots} slots behind, replay queue growing"),
+        ("ERROR", "falling behind: {slots} slots to replay, queue growing"),
     ],
     "k8s:rpc-gateway": [
         ("ERROR", f"upstream solana-node-3 timed out after {DEADLINE_MS}ms for slot {{n}}"),

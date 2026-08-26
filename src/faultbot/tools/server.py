@@ -16,6 +16,7 @@ from functools import wraps
 from claude_agent_sdk import create_sdk_mcp_server, tool
 
 from .. import alert
+from ..config import settings
 from ..services import SERVICES, Service, fanout
 from . import deployments, prometheus, splunk
 
@@ -47,10 +48,6 @@ def _reports_failure(handler: Handler) -> Handler:
 
     return wrapper
 
-
-# The window an agent gets if it does not name one. Follows the configured
-# alert window rather than repeating a literal that would drift from it.
-DEFAULT_MINUTES = int(alert.LOOKBACK.total_seconds() // 60)
 
 # Deploys reach further back than logs or metrics: a release hours before the
 # symptom is still the likeliest cause, and the history is cheap to read.
@@ -286,7 +283,14 @@ def _error(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}], "isError": True}
 
 
-def _window(args: dict, default: int = DEFAULT_MINUTES) -> timedelta:
+def _window(args: dict, default: int | None = None) -> timedelta:
+    """The window the agent named, or the configured alert window.
+
+    The default follows `LOOKBACK_WINDOW_MINS` rather than repeating a literal
+    that would drift from it, and is resolved per call, not at import.
+    """
+    if default is None:
+        default = int(settings().lookback.total_seconds() // 60)
     return timedelta(minutes=args.get("minutes", default))
 
 

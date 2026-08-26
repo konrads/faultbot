@@ -23,15 +23,10 @@ from claude_agent_sdk import (
 
 from .. import tools
 from ..alert import Alert
+from ..config import settings
 from . import prompts, tool_guard
 
 log = logging.getLogger(__name__)
-
-MODEL = os.getenv("CLAUDE_MODEL", "claude-opus-5")
-
-# The only ceiling on what an investigation costs. Lower it to cap spend at the
-# price of shallower work; there is no token budget.
-MAX_TURNS = int(os.getenv("CLAUDE_MAX_TURNS", "30"))
 
 # The MCP names come from the server rather than being restated, so a tool
 # added there cannot end up registered but not permitted.
@@ -131,9 +126,9 @@ async def _run(
 ) -> Answer:
     """Run one query to completion. `progress` takes a crumb per tool call; failures in it are never fatal."""
     options = ClaudeAgentOptions(
-        model=MODEL,
+        model=settings().claude_model,
         system_prompt=prompt.briefing,
-        max_turns=MAX_TURNS,
+        max_turns=settings().claude_max_turns,
         cwd=str(cwd) if cwd else None,
         allowed_tools=TOOLS,
         hooks=tool_guard.hooks(cwd.resolve() if cwd else None),

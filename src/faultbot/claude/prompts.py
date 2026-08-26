@@ -9,15 +9,10 @@ A missing or unreadable one is a startup failure, not a 3am one.
 
 from __future__ import annotations
 
-import os
-from pathlib import Path
 from typing import NamedTuple
 
 from ..alert import Alert
-
-# Anchored to this file, not the working directory: a deployable is started by
-# whatever supervises it, from wherever that happens to be.
-PROMPTS = Path(os.getenv("PROMPTS_DIR") or Path(__file__).resolve().parents[3] / "ai-prompts")
+from ..config import settings
 
 # Every file a flow can ask for. Read at import, so a bad layout fails the
 # process rather than the first alert.
@@ -82,7 +77,7 @@ def followup(question: str, transcript: list[dict]) -> Prompt:
 
 def _read(name: str) -> str:
     """One prompt file, or a startup failure naming it."""
-    path = PROMPTS / name
+    path = settings().prompts_dir / name
     if not path.is_file():
         # An empty briefing runs, and quietly produces a different bot.
         raise FileNotFoundError(f"{path} is missing — set PROMPTS_DIR if the prompts live elsewhere")

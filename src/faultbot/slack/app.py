@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import os
 from collections.abc import Awaitable, Callable, Coroutine
 
 from slack_bolt.adapter.socket_mode.async_handler import AsyncSocketModeHandler
@@ -22,17 +21,21 @@ from slack_bolt.async_app import AsyncApp
 from .. import alert as alerts
 from .. import claude, services, tools
 from ..claude import report
+from ..config import settings
 from . import render, sessions
 from .progress import Progress
 from .sessions import Session
 
 log = logging.getLogger(__name__)
-app = AsyncApp(token=os.environ["SLACK_BOT_TOKEN"])
+
+# Importing this module is what commits to being a Slack bot, so this is where
+# the token has to exist. `faultbot.slack.run` checks it first and says so
+# plainly; everything else in the package imports without one.
+app = AsyncApp(token=settings().slack_bot_token)
 
 # An alert storm arrives at once, and each investigation costs an agent run,
 # several git operations and real API spend. Beyond this they queue.
-MAX_CONCURRENT = int(os.getenv("MAX_CONCURRENT", "10"))
-RUNNING = asyncio.Semaphore(MAX_CONCURRENT)
+RUNNING = asyncio.Semaphore(settings().max_concurrent)
 
 # Spawned work, held only so a task is not garbage-collected mid-investigation.
 TASKS: set[asyncio.Task] = set()
@@ -120,7 +123,7 @@ async def main() -> None:
     ME, MY_BOT_ID = me["user_id"], me.get("bot_id")
     log.info("connected as %s (%s)", ME, MY_BOT_ID)
     _spawn(sessions.reap())
-    handler = AsyncSocketModeHandler(app, os.environ["SLACK_APP_TOKEN"])
+    handler = AsyncSocketModeHandler(app, settings().slack_app_token)
     await handler.start_async()
 
 

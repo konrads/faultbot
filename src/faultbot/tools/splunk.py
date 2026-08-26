@@ -12,7 +12,6 @@ import contextlib
 import json
 import logging
 import math
-import os
 import re
 import urllib.parse
 from collections import Counter
@@ -22,19 +21,10 @@ from datetime import datetime, timedelta
 import aiohttp
 
 from .. import alert
+from ..config import settings
 from ..services import Service
 
 log = logging.getLogger(__name__)
-
-HOST = os.getenv("SPLUNK_HOST", "")
-PORT = int(os.getenv("SPLUNK_PORT", "8089"))
-TOKEN = os.getenv("SPLUNK_TOKEN", "")
-VERIFY_SSL = os.getenv("SPLUNK_VERIFY_SSL", "1") != "0"
-
-# The search UI, which is a different host and port from the API. Without it
-# results are still returned, just not linked.
-WEB = os.getenv("SPLUNK_WEB_URL", "").rstrip("/")
-TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("SPLUNK_TIMEOUT", "60")))
 
 MAX_ROWS = 120  # what a raw search returns to the agent
 
@@ -73,15 +63,16 @@ _SUBS = [
 
 async def unavailable_reason() -> str:
     """ "" if searches will work, else why they will not."""
-    if not HOST or not TOKEN:
-        return "SPLUNK_HOST / SPLUNK_TOKEN are not set"
+    cfg = settings()
+    if not cfg.splunk_url or not cfg.splunk_token:
+        return "SPLUNK_URL / SPLUNK_TOKEN are not set"
     try:
         async with (
             aiohttp.ClientSession(timeout=PREFLIGHT) as session,
             session.get(
-                f"https://{HOST}:{PORT}/services/server/info",
-                ssl=VERIFY_SSL,
-                headers={"Authorization": f"Bearer {TOKEN}"},
+                f"{cfg.splunk_url}/services/server/info",
+                ssl=cfg.splunk_verify_ssl,
+                headers={"Authorization": f"Bearer {cfg.splunk_token}"},
             ) as res,
         ):
             # Any answer proves the host and TLS are good, so only a refused
@@ -92,8 +83,13 @@ async def unavailable_reason() -> str:
 
 
 def search_link(spl: str, earliest: datetime, latest: datetime) -> str:
-    """A url opening this search in the Splunk UI, or "" if it is unconfigured."""
-    if not WEB:
+    """A url opening this search in the Splunk UI, or "" if it is unconfigured.
+
+    The search UI is a different host and port from the API, so it is configured
+    separately; without it results are still returned, just not linked.
+    """
+    web = settings().splunk_web_url
+    if not web:
         return ""
     query = urllib.parse.urlencode(
         {
@@ -102,7 +98,7 @@ def search_link(spl: str, earliest: datetime, latest: datetime) -> str:
             "latest": latest.isoformat(),
         }
     )
-    return f"{WEB}/en-US/app/search/search?{query}"
+    return f"{web}/en-US/app/search/search?{query}"
 
 
 def normalise(line: str) -> str:
@@ -157,17 +153,20 @@ def worth_reading(signatures: list[Signature]) -> list[Signature]:
 
 async def search(spl: str, earliest: datetime, latest: datetime) -> list[dict]:
     """Run SPL and return result rows. Raises on transport or auth failure."""
-    if not HOST or not TOKEN:
-        raise RuntimeError("SPLUNK_HOST / SPLUNK_TOKEN are not set")
-    url = f"https://{HOST}:{PORT}/services/search/jobs/export"
+    cfg = settings()
+    if not cfg.splunk_url or not cfg.splunk_token:
+        raise RuntimeError("SPLUNK_URL / SPLUNK_TOKEN are not set")
+    url = f"{cfg.splunk_url}/services/search/jobs/export"
     data = {
         "search": spl if spl.strip().startswith("|") else f"search {spl}",
         "earliest_time": earliest.isoformat(),
         "latest_time": latest.isoformat(),
         "output_mode": "json",
     }
-    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
-        async with session.post(url, data=data, ssl=VERIFY_SSL, headers={"Authorization": f"Bearer {TOKEN}"}) as res:
+    timeout = aiohttp.ClientTimeout(total=cfg.http_timeout)
+    headers = {"Authorization": f"Bearer {cfg.splunk_token}"}
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.post(url, data=data, ssl=cfg.splunk_verify_ssl, headers=headers) as res:
             if res.status != 200:
                 raise RuntimeError(f"splunk {res.status}: {(await res.text())[:200]}")
             body = await res.text()

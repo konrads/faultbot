@@ -17,25 +17,23 @@ rollback — code that was not running when the fault happened.
 from __future__ import annotations
 
 import logging
-import os
 import tomllib
 from datetime import datetime, timedelta
 
 from .. import alert, git
+from ..config import settings
 from ..services import Deployment
 
 log = logging.getLogger(__name__)
 
-REPO = os.getenv("DEPLOYMENTS_REPO", "")
-FILE = os.getenv("DEPLOYMENTS_FILE", "deployments.toml")
-
 
 async def unavailable_reason() -> str:
     """ "" if the deploy record can be read, else why it cannot."""
-    if not REPO:
+    repo = settings().deployments_repo
+    if not repo:
         return "DEPLOYMENTS_REPO is not set"
     try:
-        await git.clone_mirror(REPO)
+        await git.clone_mirror(repo)
     except Exception as e:  # noqa: BLE001 - any failure means unavailable
         return f"{type(e).__name__}: {e}"
     return ""
@@ -46,16 +44,17 @@ async def at(when: datetime) -> dict[str, Deployment]:
 
     Empty if there is no repo configured or nothing can be read — callers fall back to the branch tip.
     """
-    if not REPO:
+    cfg = settings()
+    if not cfg.deployments_repo:
         return {}
     try:
-        rev = await git.rev_at(REPO, when)
+        rev = await git.rev_at(cfg.deployments_repo, when)
         if not rev:
             log.warning("deployments repo has no commit before %s", when)
             return {}
-        body = tomllib.loads(await git.show(REPO, rev, FILE))
+        body = tomllib.loads(await git.show(cfg.deployments_repo, rev, cfg.deployments_file))
     except Exception:
-        log.warning("could not read %s from the deployments repo", FILE, exc_info=True)
+        log.warning("could not read %s from the deployments repo", cfg.deployments_file, exc_info=True)
         return {}
 
     out = {}
@@ -79,13 +78,14 @@ async def history(service: str, when: datetime, lookback: timedelta) -> list[dic
 
     The `commit` of the release before the window is what you diff against — it is the code that was working.
     """
-    if not REPO:
+    cfg = settings()
+    if not cfg.deployments_repo:
         return []
-    rows = await git.history(REPO, FILE, when - lookback, when + alert.TAIL)
+    rows = await git.history(cfg.deployments_repo, cfg.deployments_file, when - lookback, when + alert.TAIL)
     out = []
     for row in rows:
         try:
-            body = tomllib.loads(await git.show(REPO, row["sha"], FILE))
+            body = tomllib.loads(await git.show(cfg.deployments_repo, row["sha"], cfg.deployments_file))
         except Exception:  # noqa: BLE001
             continue
         entry = body.get(service)

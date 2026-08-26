@@ -19,18 +19,16 @@ Loaded from `services.toml` in the working directory. Format:
 from __future__ import annotations
 
 import logging
-import os
 import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .config import settings
+
 log = logging.getLogger(__name__)
 
 CONFIG = Path("services.toml")
-
-# Two levels covers "the thing it calls, and the thing that calls".
-DEPTH = int(os.getenv("DEPENDENCY_DEPTH", "2"))
 
 
 @dataclass
@@ -137,11 +135,14 @@ def commit_link(service: str, commit: str) -> str:
     return f"{svc.web.rstrip('/')}/commit/{commit}" if svc and svc.web else ""
 
 
-def fanout(root: str, depth: int = DEPTH) -> list[str]:
+def fanout(root: str, depth: int | None = None) -> list[str]:
     """Ordered, de-duplicated dependency walk from the alerting service.
 
     Breadth-first: closest dependencies first, which is also likeliest-cause order.
+    `depth` defaults to `DEPENDENCY_DEPTH`, resolved per call rather than baked
+    into the signature at import.
     """
+    depth = settings().dependency_depth if depth is None else depth
     order: list[str] = []
     frontier = [(root, 0)]
     while frontier:
@@ -165,7 +166,7 @@ def mentioned(text: str) -> str | None:
     return None
 
 
-def repos(root: str | None, deployed: dict[str, Deployment] | None = None, depth: int = DEPTH) -> dict[str, str]:
+def repos(root: str | None, deployed: dict[str, Deployment] | None = None, depth: int | None = None) -> dict[str, str]:
     """{git url: commit} for the services worth having on disk.
 
     An unrecognised alert stages everything: better slow than unable to read the code. A service the

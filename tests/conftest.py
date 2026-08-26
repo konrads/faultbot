@@ -1,14 +1,14 @@
-"""Importing faultbot needs a Slack token and a service catalog.
+"""Importing faultbot needs a service catalog, read from the working directory.
 
-Both are read at import time, so they are set before any test module loads.
-Removing that requirement is a refactor in its own right; until then this is
-what makes the package importable in isolation.
+Credentials are no longer part of that: `faultbot.config` reads the environment
+lazily, so a test that does not start a Slack connection needs no tokens. What
+remains is `services.toml`, which `faultbot.services` still loads at import
+relative to the cwd — so the chdir has to happen before any test module does.
 """
 
 import os
 import pathlib
 import sys
 
-os.environ.setdefault("SLACK_BOT_TOKEN", "xoxb-test")
 os.chdir(pathlib.Path(__file__).resolve().parent.parent)
 sys.path.insert(0, "demo")

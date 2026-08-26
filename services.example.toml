@@ -1,4 +1,5 @@
-# Copy to services.toml and point SERVICES at it.
+# Copy to services.toml. It is read from the working directory, so run the
+# bot from the repository root.
 #
 # One table per service. Every field is optional: a service with no repo
 # contributes topology only, one with no splunk_index cannot be logged.

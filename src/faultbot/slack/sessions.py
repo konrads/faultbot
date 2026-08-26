@@ -9,19 +9,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import git, services
 from ..alert import Alert
+from ..config import settings
 from ..services import Deployment
 from ..tools import deployments
 
 log = logging.getLogger(__name__)
 
-TTL = float(os.getenv("SESSION_TTL", "3600"))
 REAP_EVERY = 600.0
 
 
@@ -94,7 +93,7 @@ async def reap() -> None:
     """
     while True:
         await asyncio.sleep(REAP_EVERY)
-        cutoff = time.monotonic() - TTL
+        cutoff = time.monotonic() - settings().session_ttl
         for key, session in list(SESSIONS.items()):
             if session.busy or session.used > cutoff:
                 continue  # never pull a tree out from under a run

@@ -12,17 +12,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 import shutil
 from datetime import datetime
 from pathlib import Path
 
+from .config import settings
 from .services import repo_name
 
 log = logging.getLogger(__name__)
-
-MIRRORS = Path(os.getenv("MIRRORS", "/tmp/faultbot/mirrors"))
-WORKTREES = Path(os.getenv("WORKTREES", "/tmp/faultbot/worktrees"))
 
 # What is staged and at which revision, written to the root of the tree for
 # the agent to read. Distinctive because a staged repo may hold a SOURCES.md
@@ -37,12 +34,13 @@ _MIRROR_LOCKS: dict[str, asyncio.Lock] = {}
 
 async def clone_mirror(url: str) -> Path:
     """A bare clone of `url`, created on first use and refreshed after."""
-    path = MIRRORS / _mirror_name(url)
+    mirrors = settings().mirrors
+    path = mirrors / _mirror_name(url)
     async with _MIRROR_LOCKS.setdefault(url, asyncio.Lock()):
         if path.exists():
             await _git(path, "fetch", "--prune", "origin", "+refs/*:refs/*")
         else:
-            MIRRORS.mkdir(parents=True, exist_ok=True)
+            mirrors.mkdir(parents=True, exist_ok=True)
             rc, out = await _git(None, "clone", "--mirror", url, str(path))
             if rc != 0:
                 raise RuntimeError(f"mirror clone failed for {url}: {out}")
@@ -60,7 +58,7 @@ async def checkout(repos: dict[str, str], dirname: str) -> Path:
     if not repos:
         raise RuntimeError("no repos to stage — is services.toml configured?")
 
-    root = WORKTREES / dirname
+    root = settings().worktrees / dirname
     root.mkdir(parents=True, exist_ok=True)
     lines = ["# Source for this investigation", ""]
 
@@ -135,7 +133,7 @@ async def release(dirname: str) -> None:
     Pruning every mirror would race with other investigations adding worktrees to them. A worktree's `.git`
     is a file pointing at its mirror, so each tree names its own.
     """
-    root = WORKTREES / dirname
+    root = settings().worktrees / dirname
     if not root.exists():
         return
 

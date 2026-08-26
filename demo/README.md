@@ -18,103 +18,77 @@ the other's baselines.
 8. The pool runs out under normal load and `acquire()` raises immediately
 instead of waiting, so requests through the gateway start failing.
 
-**Where it resides.** In `rpc-gateway` — a dependency of the service that
+**Where it resides.** In `rpc-gateway`, a dependency of the service that
 alerted. `block-ingestor` alerts at 14:04 because it stopped ingesting blocks,
 but the fault is not in its code.
 
 **How it can be traced.**
 
-1. `metrics` — block-ingestor throughput drops at 14:04; rpc-gateway response
-   time rises at 14:02. The dependency broke first.
-2. `logs` — block-ingestor logs `503 from rpc-gateway`. rpc-gateway logs
+1. `metrics` — block-ingestor throughput drops at 14:04 and rpc-gateway
+   response time rises at 14:02, so the dependency broke first.
+2. `logs` — block-ingestor logs `503 from rpc-gateway`, while rpc-gateway logs
    `pool exhausted`, which appears in neither baseline window, so it is new.
-3. `deploys` — rpc-gateway was released at 14:00. block-ingestor was not
+3. `deploys` — rpc-gateway was released at 14:00, and block-ingestor was not
    released at all.
 4. `Read` and `git diff` against the previous release — `MAX_IDLE` changed
    from 64 to 8, and `acquire()` raises when no connection is free.
 
 **Trap.** The deploy was rolled back at 15:30, so current code shows
-`MAX_IDLE = 64` and nothing looks wrong. Only the commit running at 14:04
+`MAX_IDLE = 64` and nothing looks wrong; only the commit running at 14:04
 explains the failure.
 
 ## 2. node_lag
 
-**Fault.** One `solana-node` instance falls behind. rpc-gateway federates
+**Fault.** One `solana-node` instance falls behind, and rpc-gateway federates
 several of them, so calls routed to that one time out while the rest answer
 normally.
 
-**Where it resides.** In `solana-node` — which has no repo staged and no
-metrics, only logs. There is nothing to read that would explain *why* it fell
-behind.
+**Where it resides.** In `solana-node`, which has no repo staged and no
+metrics, only logs, so there is nothing to read that would explain *why* it
+fell behind.
 
 **How it can be traced.**
 
-1. `logs` — solana-node reports itself behind at 09:14; rpc-gateway starts
-   timing out on one endpoint at 09:18. The order names the suspect.
+1. `logs` — solana-node reports itself behind at 09:14, before rpc-gateway
+   starts timing out on one endpoint at 09:18, and that order names the
+   suspect.
 2. `metrics` — gateway latency rises and throughput sags, but pool saturation
-   stays at 0.19. That rules out the other scenario's failure mode.
-3. `deploys` — nothing released. A deploy is not the answer here.
+   stays at 0.19, which rules out the other scenario's failure mode.
+3. `deploys` — nothing released, so a deploy is not the answer here.
 
 **Trap.** rpc-gateway is loudest and is the service that alerted, but it is
 the victim. The correct answer names solana-node, says the cause is UNKNOWN
 because there is no source to read, and puts "query each node endpoint
-separately" in `next_checks`. The node's own logs state the lag, so this is
-not guesswork — but nothing explains why, which is what caps it below the top
-band in `report.py`.
+separately" in `next_checks`. Nothing explains why it fell behind, which caps
+it below the top band in `report.py`.
 
 ## Running it
 
-### Once: Slack
-
-You need a workspace you can install apps into. A free personal one avoids
-the admin approval a work one usually needs.
-
-1. **Create the app.** <https://api.slack.com/apps> → *Create New App* → *From
-   an app manifest* → pick the workspace → paste
-   [`slack-app-manifest.yaml`](slack-app-manifest.yaml) → Create. That sets
-   the scopes, the message subscriptions and Socket Mode in one go.
-2. **Bot token.** *OAuth & Permissions* → *Install to Workspace* → **Allow**.
-   The `xoxb-…` token appears on that page once the consent screen redirects
-   back. This is `SLACK_BOT_TOKEN`.
-3. **App-level token.** *Basic Information* → *App-Level Tokens* → *Generate
-   Token and Scopes* → add the scope `connections:write` → Generate. This is
-   `SLACK_APP_TOKEN`, shown only once. Enabling Socket Mode may have generated
-   one already — check that page before making another.
-4. **Add the bot to a channel.** Create one, say `#alerts`, then click the
-   channel name → *Integrations* → *Add an App* → **faultbot**. Its *Members*
-   tab should then list it.
-
-The two tokens are easy to confuse: `xoxb-` authenticates the calls the bot
-makes, `xapp-` opens the socket Slack pushes events down. Both are required.
-`/invite @faultbot` also works, but Slack sometimes reads it as inviting a
-person to the workspace — the Integrations tab is unambiguous.
-
-### Once: the repository
+[SETUP.md](../SETUP.md) is the walk-through; what is specific to the demo:
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 cp demo/services.toml services.toml     # the demo topology
-cp .env.template .env                   # then edit .env
+cp .env.template .env                   # then replace the two REPLACE-ME tokens
 ```
 
-In `.env`, replace the two `REPLACE-ME` values with the tokens from above.
-Everything else is already set for the demo. `.env` is gitignored.
-
-### Every run
-
-From the repository root, start the two mocks — each in its own terminal, or
-backgrounded as here. They print the alert time and what they serve, and
-`pkill -f mock_` stops them. The Splunk one needs `openssl` on PATH for the
-throwaway certificate it generates on first run.
+Every run, from the repository root:
 
 ```bash
 .venv/bin/python demo/mock_prometheus.py &     # :9090
 .venv/bin/python demo/mock_splunk.py &         # :8089, TLS, self-signed
+
+source .venv/bin/activate && source .env && faultbot
 ```
 
-Check they are serving before going further. The gateway breaks at 14:02, so
-both should show it:
+`pkill -f mock_` stops the mocks, and the Splunk one needs `openssl` on PATH
+for the throwaway certificate it generates on first run. The bot is up when it
+logs `connected as U… (B…)`; `invalid_auth` means the bot token is wrong, and
+hanging with no such line means the app token is.
+
+Check the mocks are serving — the gateway breaks at 14:02, so both should
+show it:
 
 ```bash
 curl -s "localhost:9090/api/v1/query_range?query=gateway_requests_rate\
@@ -131,39 +105,22 @@ among the log lines. Splunk needs `-k` for the self-signed certificate, and
 `--data-urlencode` rather than `-d` or the `+` in the timezone offset decodes
 as a space.
 
-Then the bot, in its own terminal and still from the repository root —
-`services.toml` and `ai-prompts/` are read from the working directory:
+Slack, three things SETUP.md does not say:
 
-```bash
-source .venv/bin/activate
-source .env
+* A free personal workspace avoids the admin approval a work one usually needs.
+* `SLACK_APP_TOKEN` is shown only once, and enabling Socket Mode may have
+  generated one already, so check that page before making another.
+* To add the bot to a channel, click the channel name → *Integrations* → *Add
+  an App*. `/invite @faultbot` also works, but Slack sometimes reads it as
+  inviting a person to the workspace.
 
-faultbot
-```
-
-It is up when it logs `connected as U… (B…)`. `invalid_auth` means the bot
-token is wrong; hanging with no such line means the app token is.
-
-Post either of these in a channel the bot is in, verbatim:
-
-```
-@faultbot [FIRING] block-ingestor has stopped ingesting blocks — 2026-08-24T14:04:00+00:00
-```
-
-```
-@faultbot [FIRING] rpc-gateway upstream timeouts elevated — 2026-08-27T09:20:00+00:00
-```
-
-The timestamps are not optional: the scenarios are pinned to fixed dates, so a
-bare `14:04Z` would be read as today and the mocks would return nothing.
-
-Each alerts on the service that noticed, not the one at fault — finding the
-cause somewhere else is the point of both. Raise them in either order, or
-both, in separate threads.
+Then post either alert from
+[SETUP.md](../SETUP.md#4-the-alert-message), in either order, or both, in
+separate threads.
 
 ## What runs
 
-Only the two observability backends are mocked. Slack, git, the agent and
+Only the two observability backends are mocked; Slack, git, the agent and
 every guardrail are the real thing.
 
 ```mermaid
@@ -213,9 +170,7 @@ must not be rebased or amended.
 **`deployments.toml`.** At the repository root, which `DEPLOYMENTS_REPO` points
 at (`.`). Committed at 14:00 naming the faulty commit, again at 15:30 naming
 the good one. Those commit dates are the release times, and the history of
-that one file is the deploy record `deploys` reads.
-
-The history reads:
+that one file is the deploy record `deploys` reads:
 
     15:30  roll back rpc-gateway to 28cfe45
     14:00  deploy rpc-gateway 8c047d8 (idle pool 8)
@@ -224,10 +179,8 @@ The history reads:
 
 **A fixed incident time.** Commit timestamps cannot be relative, so
 `scenarios/pool_exhaustion.py` pins its incident to a date matching the
-fixture commits, and the alert message carries it. The demo is reproducible
-rather than dependent on when it is run. `node_lag` sits three days later, so
-its deploy lookback reaches back past the rollback into quiet history and its
-worktree is staged at the good commit.
+fixture commits, and the alert message carries it. `node_lag` sits three days
+later, so its deploy lookback reaches past the rollback into quiet history.
 
 **Two onset times.** rpc-gateway breaks two minutes before block-ingestor, in
 both metrics and logs. Without that gap there is no ordering, and no way to
@@ -238,8 +191,8 @@ rpc-gateway`, so the alerting service shows a symptom while the dependency
 shows the cause.
 
 **No fixtures for node_lag.** solana-node is in `services.toml` with no repo
-and no metrics, put there so the agent meets a service it cannot observe. That
-is the whole of the second scenario's setup — one module, no commits.
+and no metrics, put there so the agent meets a service it cannot observe, and
+that is the whole of the second scenario's setup — one module, no commits.
 
 **The expected answer.** Each scenario's `EXPECTED` records the service and
 file to cite, the cause, the deploy to blame, the justified confidence band,

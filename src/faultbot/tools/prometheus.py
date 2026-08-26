@@ -7,7 +7,6 @@ broke from the ones downstream that merely went quiet, and that ordering is only
 from __future__ import annotations
 
 import logging
-import os
 import urllib.parse
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -15,11 +14,9 @@ from datetime import UTC, datetime, timedelta
 import aiohttp
 
 from .. import alert
+from ..config import settings
 
 log = logging.getLogger(__name__)
-
-URL = os.getenv("PROMETHEUS_URL", "").rstrip("/")
-TIMEOUT = aiohttp.ClientTimeout(total=float(os.getenv("PROMETHEUS_TIMEOUT", "30")))
 
 # The preflight is short, because it delays every investigation — including
 # ones that can proceed without metrics.
@@ -31,12 +28,13 @@ MIN_CHANGE = 0.25  # ignore movement smaller than this, in either direction
 
 async def unavailable_reason() -> str:
     """ "" if queries will work, else why they will not."""
-    if not URL:
+    url = settings().prometheus_url
+    if not url:
         return "PROMETHEUS_URL is not set"
     try:
         async with (
             aiohttp.ClientSession(timeout=PREFLIGHT) as session,
-            session.get(f"{URL}/api/v1/query", params={"query": "1"}) as res,
+            session.get(f"{url}/api/v1/query", params={"query": "1"}) as res,
         ):
             # Any answer proves the host is good, so only a refused credential
             # means a query would really fail.
@@ -47,10 +45,11 @@ async def unavailable_reason() -> str:
 
 def graph_link(query: str, minutes: int) -> str:
     """A url opening this query in the Prometheus graph UI."""
-    if not URL:
+    url = settings().prometheus_url
+    if not url:
         return ""
     params = urllib.parse.urlencode({"g0.expr": query, "g0.range_input": f"{minutes}m", "g0.tab": "0"})
-    return f"{URL}/graph?{params}"
+    return f"{url}/graph?{params}"
 
 
 @dataclass
@@ -81,11 +80,13 @@ class Knee:
 
 async def query_range(query: str, start: datetime, end: datetime, step: str = "1m") -> list[Series]:
     """Run a PromQL range query. Raises on transport or query failure."""
-    if not URL:
+    cfg = settings()
+    if not cfg.prometheus_url:
         raise RuntimeError("PROMETHEUS_URL is not set")
     params = {"query": query, "step": step, "start": str(start.timestamp()), "end": str(end.timestamp())}
-    async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
-        async with session.get(f"{URL}/api/v1/query_range", params=params) as res:
+    timeout = aiohttp.ClientTimeout(total=cfg.http_timeout)
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        async with session.get(f"{cfg.prometheus_url}/api/v1/query_range", params=params) as res:
             body = await res.json()
     if body.get("status") != "success":
         raise RuntimeError(f"prometheus: {body.get('error', 'unknown error')}")

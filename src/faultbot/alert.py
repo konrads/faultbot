@@ -8,16 +8,12 @@ Deterministic on purpose: this has to be right about time, and is trivial to tes
 
 from __future__ import annotations
 
-import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from . import services
-
-# Wide enough to contain the onset of a fault that alerted late, narrow enough
-# that the baselines stay comparable.
-LOOKBACK = timedelta(minutes=float(os.getenv("LOOKBACK_WINDOW_MINS", "120")))
+from .config import settings
 
 # Faults are reported after they start, and the tail tells as much as the
 # onset, so every window reaches past the alert.
@@ -40,7 +36,11 @@ class Alert:
     raw: str
     service: str | None  # None when no known service is named
     at: datetime  # when the fault happened, UTC
-    lookback: timedelta = LOOKBACK
+
+    # Wide enough to contain the onset of a fault that alerted late, narrow
+    # enough that the baselines stay comparable. Per instance, not per import,
+    # so `LOOKBACK_WINDOW_MINS` is read when an alert is built.
+    lookback: timedelta = field(default_factory=lambda: settings().lookback)
 
     @property
     def window(self) -> tuple[datetime, datetime]:
